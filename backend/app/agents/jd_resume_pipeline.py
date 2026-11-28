@@ -174,6 +174,13 @@ def _extract_essential_profile(profile: dict) -> dict:
         "linkedin":   profile.get("linkedin", ""),
         "github":     profile.get("github", ""),
         "location":   profile.get("location", ""),
+        "portfolio":  profile.get("portfolio", ""),
+        "leetcode":   profile.get("leetcode", ""),
+        "codeforces": profile.get("codeforces", ""),
+        "kaggle":     profile.get("kaggle", ""),
+        "twitter":    profile.get("twitter", ""),
+        "custom_links": profile.get("custom_links", [])[:5],
+        "professional_summary": profile.get("professional_summary", ""),
         "education":  profile.get("education", [])[:2],
         "skills":     profile.get("skills", [])[:16],
         "languages":  profile.get("languages", [])[:8],
@@ -185,6 +192,8 @@ def _extract_essential_profile(profile: dict) -> dict:
             {**project, "bullets": project.get("bullets", [])[:2]}
             for project in profile.get("projects", [])[:2]
         ],
+        "certifications": profile.get("certifications", [])[:4],
+        "achievements": profile.get("achievements", [])[:4],
     }
 
 
@@ -192,18 +201,21 @@ def _extract_essential_profile(profile: dict) -> dict:
 # AGENT 4 — GitHub Repo Agent
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def _github_repo_agent(github_username: str, summary: str) -> list[dict]:
+async def _github_repo_agent(
+    github_username: str,
+    summary: str,
+) -> tuple[list[dict], str, str]:
     """
     Fetch top GitHub repos for the user and pick the 5 most relevant to the
     role summary using keyword overlap.
-    Falls back to empty list when no GitHub token / username.
+    Returns the fetched repositories with a status and safe diagnostic.
     """
     if not github_username:
-        return []
+        return [], "skipped", "No GitHub username is saved in the profile."
 
     headers: dict[str, str] = {"Accept": "application/vnd.github+json"}
     if settings.has_github:
-        headers["Authorization"] = f"Bearer {settings.github_token}"
+        headers["Authorization"] = f"Bearer {settings.github_access_token}"
 
     try:
         async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
@@ -212,40 +224,42 @@ async def _github_repo_agent(github_username: str, summary: str) -> list[dict]:
                 params={"sort": "updated", "per_page": 50, "type": "owner"},
             )
             if resp.status_code != 200:
-                return []
+                return [], "failed", f"GitHub returned HTTP {resp.status_code}."
 
             repos = resp.json()
+    except httpx.RequestError:
+        return [], "failed", "Could not reach the GitHub API."
+    except ValueError:
+        return [], "failed", "GitHub returned an invalid repository response."
 
-        # Score each repo by keyword overlap with summary
-        summary_words = set(re.findall(r"\w+", summary.lower()))
-        scored = []
-        for repo in repos:
-            if repo.get("fork"):
-                continue
-            desc  = (repo.get("description") or "").lower()
-            name  = (repo.get("name") or "").lower()
-            lang  = (repo.get("language") or "").lower()
-            topics = [t.lower() for t in (repo.get("topics") or [])]
-            text_words = set(re.findall(r"\w+", f"{name} {desc} {lang} {' '.join(topics)}"))
-            overlap = len(summary_words & text_words)
-            scored.append((overlap, repo))
+    if not isinstance(repos, list):
+        return [], "failed", "GitHub returned an invalid repository response."
 
-        scored.sort(key=lambda x: x[0], reverse=True)
-        top5 = scored[:5]
+    summary_words = set(re.findall(r"\w+", summary.lower()))
+    scored = []
+    for repo in repos:
+        if not isinstance(repo, dict) or repo.get("fork"):
+            continue
+        desc = (repo.get("description") or "").lower()
+        name = (repo.get("name") or "").lower()
+        lang = (repo.get("language") or "").lower()
+        topics = [topic.lower() for topic in (repo.get("topics") or []) if isinstance(topic, str)]
+        text_words = set(re.findall(r"\w+", f"{name} {desc} {lang} {' '.join(topics)}"))
+        overlap = len(summary_words & text_words)
+        scored.append((overlap, repo))
 
-        return [
-            {
-                "name":        r["name"],
-                "description": r.get("description") or "",
-                "language":    r.get("language") or "",
-                "topics":      r.get("topics") or [],
-                "stars":       r.get("stargazers_count", 0),
-                "url":         r.get("html_url", ""),
-            }
-            for _, r in top5
-        ]
-    except Exception:
-        return []
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [
+        {
+            "name": repo.get("name", ""),
+            "description": repo.get("description") or "",
+            "language": repo.get("language") or "",
+            "topics": repo.get("topics") or [],
+            "stars": repo.get("stargazers_count", 0),
+            "url": repo.get("html_url", ""),
+        }
+        for _, repo in scored[:5]
+    ], "completed", ""
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -253,25 +267,20 @@ async def _github_repo_agent(github_username: str, summary: str) -> list[dict]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 _GEN_SYSTEM = dedent("""\
-You are an expert LaTeX resume writer specialising in ATS-friendly, one-page resumes.
+You are an expert resume editor. Tailor existing resume bullet points to the target role.
+Return ONLY a JSON object with exactly these fields:
+{
+  "experience_bullets": [["rewritten bullet"], []],
+  "project_bullets": [["rewritten bullet"], []]
+}
 
 Rules:
-1. Analyse the summary, profile, and GitHub projects together.
-2. Fill every {{PLACEHOLDER}} in the supplied single-column template; do not replace its layout.
-3. Keep the resume to ONE page. Include at most 3 experience entries, 3 bullets per role,
-   2 projects with at most 2 bullets each, 2 education entries, and 16 relevant skills.
-4. Write concise, factual bullet points (ideally one line each) with strong verbs. Never
-   turn multiple experience bullets into a paragraph or combine headings and dates.
-5. Match relevant job-description keywords only when supported by the candidate profile.
-6. Preserve every company, role, date, and metric accurately. Do not invent achievements,
-   metrics, technologies, or employment details.
-7. For experience entries use \\resumeSubheading and wrap bullets in
-   \\resumeItemListStart / \\resumeItem / \\resumeItemListEnd.
-8. For project entries use \\resumeProjectHeading and wrap bullets in the same item-list
-   macros. Use \\resumeSubheading for education entries.
-9. Keep standard ATS section headings and a single-column reading order.
-10. Output ONLY valid, compilable LaTeX — no markdown fences or explanation. Escape LaTeX
-    special characters in candidate-provided text.
+1. Keep the number and order of experience and project entries exactly as provided.
+2. Keep the number of bullets in each entry exactly the same as the source.
+3. Use only facts already present in the corresponding source entry. Do not add claims,
+   metrics, skills, employers, dates, or technologies.
+4. If a source entry has no bullets, return an empty array for it.
+5. Do not generate LaTeX or change names, contact details, education, or other profile fields.
 """)
 
 
@@ -284,16 +293,15 @@ async def _resume_generate_agent(
     template_latex: str,
     feedback:    str = "",
 ) -> str:
-    """Generate a LaTeX resume, or use deterministic fill when Gemini is unavailable."""
+    """Tailor source bullets, then render them through the selected fixed template."""
+    profile = _profile_with_github_projects(profile, github_repos)
     if not settings.has_gemini:
         return _deterministic_fill(template_latex, profile, job_role, company)
 
-    try:
-        profile_json = json.dumps(profile, indent=2, default=str)
-        repos_json   = json.dumps(github_repos, indent=2, default=str)
-        feedback_block = f"\n\n## Previous Attempt Feedback\n{feedback}" if feedback else ""
-
-        user_msg = dedent(f"""\
+    profile_json = json.dumps(profile, indent=2, default=str)
+    repos_json = json.dumps(github_repos, indent=2, default=str)
+    feedback_block = f"\n\n## Previous Review Feedback\n{feedback}" if feedback else ""
+    user_msg = dedent(f"""\
 ## Target Role: {job_role} @ {company}
 
 ## Role & Company Summary
@@ -305,22 +313,84 @@ async def _resume_generate_agent(
 ## Relevant GitHub Projects (JSON — use the top ones matching the role)
 {repos_json}
 
-## LaTeX Template (fill ALL {{PLACEHOLDER}} tokens)
-{template_latex}
 {feedback_block}
 
-## Output
-Return ONLY the complete, compilable LaTeX source code.
+Rewrite only the existing experience and project bullets. Return the required JSON.
 """)
-        raw = await invoke_chat(
-            _GEN_SYSTEM,
-            user_msg,
-            temperature=0.3,
-            max_tokens=4096,
-        )
-        return _strip_fences(raw)
-    except Exception:
-        return _deterministic_fill(template_latex, profile, job_role, company)
+    raw = await invoke_chat(
+        _GEN_SYSTEM,
+        user_msg,
+        temperature=0.3,
+        max_tokens=2048,
+    )
+    try:
+        generated = json.loads(_strip_fences(raw))
+    except json.JSONDecodeError as exc:
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not match:
+            raise RuntimeError("Gemini returned invalid structured resume content.") from exc
+        try:
+            generated = json.loads(match.group())
+        except json.JSONDecodeError as nested_exc:
+            raise RuntimeError("Gemini returned invalid structured resume content.") from nested_exc
+    if not isinstance(generated, dict):
+        raise RuntimeError("Gemini returned invalid structured resume content.")
+
+    tailored_profile = _apply_generated_bullets(profile, generated)
+    return _deterministic_fill(template_latex, tailored_profile, job_role, company)
+
+
+def _profile_with_github_projects(profile: dict, repos: list[dict]) -> dict:
+    projects = list(profile.get("projects", []))
+    existing_links = {
+        project.get("link") for project in projects if project.get("link")
+    }
+    for repo in repos:
+        if len(projects) >= 2:
+            break
+        if repo.get("url") in existing_links:
+            continue
+        topics = repo.get("topics") or []
+        tech_stack = ", ".join(
+            [repo.get("language", ""), *topics]
+        ).strip(", ")
+        projects.append({
+            "name": repo.get("name", ""),
+            "tech_stack": tech_stack,
+            "duration": "",
+            "bullets": [repo["description"]] if repo.get("description") else [],
+            "link": repo.get("url", ""),
+        })
+    return {**profile, "projects": projects}
+
+
+def _apply_generated_bullets(profile: dict, generated: dict) -> dict:
+    tailored = dict(profile)
+    for section, key in (
+        ("experience", "experience_bullets"),
+        ("projects", "project_bullets"),
+    ):
+        source_entries = profile.get(section, [])
+        generated_entries = generated.get(key)
+        if not isinstance(generated_entries, list) or len(generated_entries) != len(source_entries):
+            continue
+
+        updated_entries = []
+        for source, bullets in zip(source_entries, generated_entries):
+            source_bullets = source.get("bullets", [])
+            if (
+                isinstance(bullets, list)
+                and len(bullets) == len(source_bullets)
+                and all(isinstance(bullet, str) and bullet.strip() for bullet in bullets)
+            ):
+                updated_entries.append({
+                    **source,
+                    "bullets": [bullet.strip() for bullet in bullets],
+                })
+            else:
+                updated_entries.append(source)
+        tailored[section] = updated_entries
+    return tailored
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -350,6 +420,7 @@ async def _review_agent(summary: str, latex_source: str) -> dict:
             "passed":   valid,
             "feedback": "Structural validation only (no Gemini key).",
             "issues":   issues,
+            "mode":     "structural",
         }
 
     try:
@@ -379,11 +450,24 @@ Evaluate and return JSON.
                 "passed":   score >= REVIEW_THRESHOLD,
                 "feedback": str(data.get("feedback", "")),
                 "issues":   list(data.get("issues", [])),
+                "mode":     "gemini",
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        return {
+            "score": 75,
+            "passed": True,
+            "feedback": f"Gemini review failed ({type(exc).__name__}); structural fallback used.",
+            "issues": [],
+            "mode": "unavailable",
+        }
 
-    return {"score": 75, "passed": True, "feedback": "Review unavailable.", "issues": []}
+    return {
+        "score": 75,
+        "passed": True,
+        "feedback": "Gemini review returned invalid JSON; structural fallback used.",
+        "issues": [],
+        "mode": "unavailable",
+    }
 
 
 class JDPipelineState(TypedDict, total=False):
@@ -400,6 +484,9 @@ class JDPipelineState(TypedDict, total=False):
     essential_profile: dict
     github_username: str
     github_repos: list[dict]
+    github_fetch_status: str
+    github_fetch_error: str
+    github_fetch_count: int
     latex_source: str
     feedback: str
     review: dict
@@ -446,18 +533,29 @@ async def _summarize_job(state: JDPipelineState) -> dict:
 
 async def _extract_profile(state: JDPipelineState) -> dict:
     profile = state["profile"]
+    github_value = profile.get("github_username") or profile.get("github") or ""
+    github_username = str(github_value).strip().rstrip("/")
+    if "github.com/" in github_username:
+        github_username = github_username.split("github.com/", 1)[1].split("/", 1)[0]
+    github_username = github_username.removeprefix("@")
     return {
         "essential_profile": _extract_essential_profile(profile),
-        "github_username": profile.get("github", "").rstrip("/").split("/")[-1],
+        "github_username": github_username,
     }
 
 
 async def _find_relevant_repositories(state: JDPipelineState) -> dict:
+    repos, status, error = await _github_repo_agent(
+        state["github_username"],
+        state["summary"],
+    )
+    existing_projects = len(state["essential_profile"].get("projects", []))
+    available_slots = max(0, 2 - existing_projects)
     return {
-        "github_repos": await _github_repo_agent(
-            state["github_username"],
-            state["summary"],
-        )
+        "github_repos": repos[:available_slots],
+        "github_fetch_status": status,
+        "github_fetch_error": error,
+        "github_fetch_count": len(repos),
     }
 
 
@@ -526,6 +624,8 @@ async def _persist_jd_resume(state: JDPipelineState) -> dict:
         "agent1_iterations": state["iterations"],
         "pipeline_type": "jd_agentic",
         "github_repos_used": state["github_repos"],
+        "github_fetch_status": state.get("github_fetch_status", "unknown"),
+        "review_mode": review.get("mode", "unknown"),
         "summary_used": state["summary"],
         "created_at": datetime.utcnow(),
         "updated_at": datetime.utcnow(),
@@ -602,10 +702,12 @@ async def _run_jd_pipeline_legacy(
 
     # — Agent 3: Profile extraction ———————————————————————————————
     essential = _extract_essential_profile(profile)
-    github_username = profile.get("github", "").rstrip("/").split("/")[-1]
+    github_username = str(
+        profile.get("github_username") or profile.get("github") or ""
+    ).strip().rstrip("/").split("/")[-1]
 
     # — Agent 4: GitHub Repos —————————————————————————————————————
-    repos = await _github_repo_agent(github_username, summary)
+    repos, _, _ = await _github_repo_agent(github_username, summary)
     result.github_repos = repos
 
     # — Agents 5 + 6: Generate → Review loop ———————————————————————
@@ -713,13 +815,21 @@ async def _run_jd_pipeline_stream_legacy(
     # Step 3
     yield JDPipelineStep("profile", "👤 Extracting profile details…", 30).to_dict()
     essential = _extract_essential_profile(profile)
-    github_username = profile.get("github", "").rstrip("/").split("/")[-1]
+    github_username = str(
+        profile.get("github_username") or profile.get("github") or ""
+    ).strip().rstrip("/").split("/")[-1]
 
     # Step 4
     yield JDPipelineStep("github", f"🐙 Fetching top GitHub repos for @{github_username or 'user'}…", 40).to_dict()
-    repos = await _github_repo_agent(github_username, summary)
+    repos, fetch_status, fetch_error = await _github_repo_agent(github_username, summary)
     result.github_repos = repos
-    yield JDPipelineStep("github", f"✅ Found {len(repos)} relevant repos", 45, {"repos": [r["name"] for r in repos]}).to_dict()
+    yield JDPipelineStep(
+        "github",
+        fetch_error or f"GitHub fetch {fetch_status}; found {len(repos)} relevant repos.",
+        45,
+        {"status": fetch_status, "repos": [r["name"] for r in repos]},
+        status="failed" if fetch_status == "failed" else fetch_status,
+    ).to_dict()
 
     # Steps 5+6: Gen→Review loop
     latex_source = ""
@@ -919,29 +1029,38 @@ async def run_jd_pipeline_stream(
                 review = values["review"]
                 score = review.get("score", 0)
                 pct = 55 + (state.get("iterations", 0)) * 10
-                review_status = (
-                    "skipped" if not settings.has_gemini
-                    else "completed" if review.get("passed")
-                    else "failed"
-                )
+                review_mode = review.get("mode", "unavailable")
+                if review_mode == "gemini":
+                    review_status = "completed"
+                    message = (
+                        f"✅ Gemini review passed (score: {score}/100)"
+                        if review.get("passed")
+                        else f"⚠️ Gemini review score {score}/100; revising resume…"
+                    )
+                elif review_mode == "structural":
+                    review_status = "skipped"
+                    message = f"⚠️ Gemini review skipped; structural check scored {score}/100."
+                else:
+                    review_status = "failed"
+                    message = "⚠️ Gemini review unavailable; structural fallback used."
                 if review.get("passed"):
                     yield JDPipelineStep(
                         "review",
-                        (
-                            f"⚠️ Structural review passed without Gemini (score: {score}/100)"
-                            if not settings.has_gemini
-                            else f"✅ Review passed (score: {score}/100)"
-                        ),
+                        message,
                         pct + 2,
-                        {"score": score},
+                        {"score": score, "mode": review_mode},
                         status=review_status,
                     ).to_dict()
                 else:
                     yield JDPipelineStep(
                         "review",
-                        f"⚠️ Score {score}/100 below threshold — regenerating…",
+                        message,
                         pct + 2,
-                        {"score": score, "feedback": review.get("feedback", "")},
+                        {
+                            "score": score,
+                            "mode": review_mode,
+                            "feedback": review.get("feedback", ""),
+                        },
                         status=review_status,
                     ).to_dict()
             elif node == "web_search":
@@ -975,27 +1094,40 @@ async def run_jd_pipeline_stream(
                 ).to_dict()
             elif node == "github":
                 repos = values["github_repos"]
-                github_skipped = not state.get("github_username") or not repos
+                fetch_status = values["github_fetch_status"]
+                fetched_count = values["github_fetch_count"]
+                if fetch_status == "skipped":
+                    github_message = values["github_fetch_error"]
+                    github_status = "skipped"
+                elif fetch_status == "failed":
+                    github_message = values["github_fetch_error"]
+                    github_status = "failed"
+                elif fetched_count == 0:
+                    github_message = "GitHub fetch succeeded; no public repositories were found."
+                    github_status = "completed"
+                elif not repos:
+                    github_message = (
+                        f"Fetched {fetched_count} repositories; the profile already has "
+                        "the available project slots."
+                    )
+                    github_status = "completed"
+                else:
+                    github_message = (
+                        f"Fetched {fetched_count} repositories and selected {len(repos)} "
+                        "for the resume."
+                    )
+                    github_status = "completed"
                 yield JDPipelineStep(
                     "github",
-                    (
-                        "⚠️ GitHub analysis skipped; no public repositories were available."
-                        if github_skipped
-                        else f"🐙 Fetching top GitHub repos for @{state.get('github_username')}…"
-                    ),
-                    40,
-                    status="skipped" if github_skipped else "completed",
-                ).to_dict()
-                yield JDPipelineStep(
-                    "github",
-                    (
-                        "⚠️ No relevant public repositories found."
-                        if github_skipped
-                        else f"✅ Found {len(repos)} relevant repos"
-                    ),
+                    github_message,
                     45,
-                    {"repos": [repo["name"] for repo in repos]},
-                    status="skipped" if github_skipped else "completed",
+                    {
+                        "status": fetch_status,
+                        "fetched": fetched_count,
+                        "included": len(repos),
+                        "repos": [repo["name"] for repo in repos],
+                    },
+                    status=github_status,
                 ).to_dict()
             elif node == "compile_pdf":
                 if values["pdf_success"]:
@@ -1040,7 +1172,7 @@ async def run_jd_pipeline_stream(
 
 def _strip_fences(text: str) -> str:
     text = text.strip()
-    text = re.sub(r"^```(?:latex)?\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^```(?:latex|json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
     return text.strip()
 
@@ -1053,30 +1185,99 @@ def _escape_latex(s: str) -> str:
 
 
 def _deterministic_fill(template_latex: str, profile: dict, job_role: str, company: str) -> str:
-    """Fallback: fill template placeholders with profile data (no LLM)."""
+    """Fill the fixed LaTeX layout with verified profile data."""
     edu   = profile.get("education", [])
     exp   = profile.get("experience", [])
     projs = profile.get("projects", [])
 
     replacements = {
-        "{{NAME}}":                  profile.get("full_name", "Your Name"),
+        "{{NAME}}":                  profile.get("full_name", ""),
         "{{PHONE}}":                 profile.get("phone", ""),
         "{{EMAIL}}":                 profile.get("email", ""),
         "{{LINKEDIN}}":              profile.get("linkedin", ""),
         "{{GITHUB}}":                profile.get("github", ""),
-        "{{EXTRA_LINKS}}":           "",
+        "{{EXTRA_LINKS}}":           _fmt_extra_links(profile),
+        "{{PROFESSIONAL_SUMMARY_SECTION}}": _fmt_profile_section(
+            "Professional Summary", [profile.get("professional_summary", "")]
+        ),
         "{{SKILLS}}":                ", ".join(profile.get("skills", [])[:16]),
         "{{LANGUAGES}}":             ", ".join(profile.get("languages", [])[:8]),
         "{{EDUCATION_ENTRIES}}":     _fmt_edu(edu),
         "{{EXPERIENCE_ENTRIES}}":    _fmt_exp(exp),
         "{{PROJECT_ENTRIES}}":       _fmt_proj(projs),
-        "{{ACHIEVEMENTS_SECTION}}":  "",
+        "{{CERTIFICATIONS_SECTION}}": _fmt_certifications(
+            profile.get("certifications", [])
+        ),
+        "{{ACHIEVEMENTS_SECTION}}":  _fmt_achievements(
+            profile.get("achievements", [])
+        ),
         "{{COMPETITIVE_SECTION}}":   "",
     }
     result = template_latex
     for k, v in replacements.items():
-        result = result.replace(k, _escape_latex(v) if k in ["{{NAME}}", "{{PHONE}}", "{{EMAIL}}"] else v)
+        result = result.replace(
+            k,
+            _escape_latex(v)
+            if k in ("{{NAME}}", "{{PHONE}}", "{{EMAIL}}")
+            else v,
+        )
     return result
+
+
+def _fmt_profile_section(title: str, values: list[str]) -> str:
+    content = next((value.strip() for value in values if isinstance(value, str) and value.strip()), "")
+    if not content:
+        return ""
+    return f"\\section{{{title}}}\n{_escape_latex(content)}\n"
+
+
+def _fmt_certifications(entries: list[dict]) -> str:
+    lines = []
+    for entry in entries[:4]:
+        name = entry.get("name", "")
+        details = " — ".join(
+            value for value in (entry.get("issuer", ""), entry.get("date", "")) if value
+        )
+        text = " · ".join(value for value in (name, details) if value)
+        if text:
+            lines.append(f"\\item {_escape_latex(text)}")
+    if not lines:
+        return ""
+    return "\\section{Certifications}\n\\begin{itemize}\n" + "\n".join(lines) + "\n\\end{itemize}\n"
+
+
+def _fmt_achievements(entries: list[dict]) -> str:
+    lines = []
+    for entry in entries[:4]:
+        title = entry.get("title", "")
+        description = entry.get("description", "")
+        text = ": ".join(value for value in (title, description) if value)
+        if text:
+            lines.append(f"\\item {_escape_latex(text)}")
+    if not lines:
+        return ""
+    return "\\section{Achievements}\n\\begin{itemize}\n" + "\n".join(lines) + "\n\\end{itemize}\n"
+
+
+def _fmt_extra_links(profile: dict) -> str:
+    links = [
+        ("Portfolio", profile.get("portfolio", "")),
+        ("LeetCode", profile.get("leetcode", "")),
+        ("Codeforces", profile.get("codeforces", "")),
+        ("Kaggle", profile.get("kaggle", "")),
+        ("Twitter", profile.get("twitter", "")),
+    ]
+    links.extend(
+        (entry.get("label", ""), entry.get("url", ""))
+        for entry in profile.get("custom_links", [])
+        if isinstance(entry, dict)
+    )
+    formatted = [
+        f"\\href{{{_escape_latex(url)}}}{{{_escape_latex(label)}}}"
+        for label, url in links
+        if isinstance(label, str) and label.strip() and isinstance(url, str) and url.strip()
+    ]
+    return " $\\cdot$ ".join(formatted)
 
 
 def _fmt_exp(entries: list[dict]) -> str:

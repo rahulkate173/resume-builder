@@ -78,6 +78,7 @@ class Settings(BaseSettings):
 
     # ── GitHub (Repo Fetch Agent) ─────────────────────────────────────────
     github_token: Optional[str] = None
+    github_personal_access_token: Optional[str] = None
 
     # ── PDF / LaTeX backend ───────────────────────────────────────────────
     latex_backend: str = "latexonline"
@@ -160,7 +161,11 @@ class Settings(BaseSettings):
 
     @property
     def has_github(self) -> bool:
-        return bool(self.github_token)
+        return bool(self.github_token or self.github_personal_access_token)
+
+    @property
+    def github_access_token(self) -> Optional[str]:
+        return self.github_token or self.github_personal_access_token
 
     @property
     def ai_available(self) -> bool:

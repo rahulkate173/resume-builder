@@ -12,6 +12,16 @@ def test_production_settings_require_a_strong_jwt_secret():
     assert settings.jwt_secret_key == "s" * 48
 
 
+def test_github_token_supports_personal_access_token_environment_name(monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_PERSONAL_ACCESS_TOKEN", "test-token")
+
+    settings = Settings(_env_file=None, jwt_secret_key="s" * 48)
+
+    assert settings.has_github is True
+    assert settings.github_access_token == "test-token"
+
+
 @pytest.mark.parametrize(
     ("origins", "expected"),
     [

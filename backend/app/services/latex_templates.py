@@ -80,6 +80,8 @@ EXECUTIVE_MONOCHROME = r"""
     {{EXTRA_LINKS}}
 \end{center}
 
+{{PROFESSIONAL_SUMMARY_SECTION}}
+
 \section{Education}
   \resumeSubHeadingListStart
     {{EDUCATION_ENTRIES}}
@@ -103,6 +105,7 @@ EXECUTIVE_MONOCHROME = r"""
     }}
  \end{itemize}
 
+ {{CERTIFICATIONS_SECTION}}
 {{ACHIEVEMENTS_SECTION}}
 {{COMPETITIVE_SECTION}}
 
@@ -131,6 +134,11 @@ MODERN_TECH_MINIMAL = r"""
 
 \titleformat{\section}{\large\bfseries\color{accent}}{}{0em}{}[\vspace{-6pt}\rule{\linewidth}{0.5pt}\vspace{2pt}]
 \setlist[itemize]{leftmargin=*, topsep=2pt, itemsep=1pt}
+\newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par\vspace{2pt}}
+\newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par\vspace{1pt}}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItem}[1]{\item #1}
+\newcommand{\resumeItemListEnd}{\end{itemize}}
 
 \begin{document}
 \pagestyle{empty}
@@ -140,10 +148,13 @@ MODERN_TECH_MINIMAL = r"""
 \texttt{{{PHONE}}} $\cdot$
 \href{{{LINKEDIN}}}{\texttt{LinkedIn}} $\cdot$
 \href{{{GITHUB}}}{\texttt{GitHub}}
+{{EXTRA_LINKS}}
 
 \vspace{4pt}
 \hrule
 \vspace{6pt}
+
+{{PROFESSIONAL_SUMMARY_SECTION}}
 
 \section{Experience}
 {{EXPERIENCE_ENTRIES}}
@@ -158,6 +169,7 @@ MODERN_TECH_MINIMAL = r"""
 \textbf{Technical:} {{SKILLS}} \\
 \textbf{Languages:} {{LANGUAGES}}
 
+{{CERTIFICATIONS_SECTION}}
 {{ACHIEVEMENTS_SECTION}}
 
 \end{document}
@@ -182,6 +194,11 @@ CLASSIC_SERIF_ACADEMIC = r"""
 \titleformat{\section}{\large\bfseries\scshape}{}{0em}{}[\rule{\linewidth}{0.4pt}]
 \setlength{\parindent}{0pt}
 \setlist[itemize]{leftmargin=1.5em, topsep=2pt, itemsep=1pt}
+\newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par\vspace{2pt}}
+\newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par\vspace{1pt}}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItem}[1]{\item #1}
+\newcommand{\resumeItemListEnd}{\end{itemize}}
 
 \begin{document}
 \pagestyle{empty}
@@ -190,9 +207,11 @@ CLASSIC_SERIF_ACADEMIC = r"""
 {\huge\scshape\bfseries {{NAME}}}\\[4pt]
 {{PHONE}} $\cdot$ \href{mailto:{{EMAIL}}}{{{EMAIL}}} $\cdot$
 \href{{{LINKEDIN}}}{LinkedIn} $\cdot$
-\href{{{GITHUB}}}{GitHub}\\
+\href{{{GITHUB}}}{GitHub}{{EXTRA_LINKS}}\\
 \end{center}
 \vspace{6pt}
+
+{{PROFESSIONAL_SUMMARY_SECTION}}
 
 \section{Education}
 {{EDUCATION_ENTRIES}}
@@ -207,6 +226,7 @@ CLASSIC_SERIF_ACADEMIC = r"""
 \textbf{Technical Skills:} {{SKILLS}} \\
 \textbf{Programming Languages:} {{LANGUAGES}}
 
+{{CERTIFICATIONS_SECTION}}
 {{ACHIEVEMENTS_SECTION}}
 
 \end{document}
@@ -232,6 +252,11 @@ COMPACT_TWO_COLUMN = r"""
 
 \titleformat{\section}{\normalsize\bfseries\uppercase}{}{0em}{}[\vspace{-4pt}\rule{\linewidth}{0.3pt}]
 \setlist[itemize]{leftmargin=*, nosep, topsep=0pt}
+\newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par}
+\newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItem}[1]{\item #1}
+\newcommand{\resumeItemListEnd}{\end{itemize}}
 
 \begin{document}
 \pagestyle{empty}
@@ -242,9 +267,11 @@ COMPACT_TWO_COLUMN = r"""
 \small \href{mailto:{{EMAIL}}}{{{EMAIL}}} \quad
 {{PHONE}} \quad
 \href{{{LINKEDIN}}}{linkedin} \quad
-\href{{{GITHUB}}}{github}
+\href{{{GITHUB}}}{github}{{EXTRA_LINKS}}
 \end{center}
 \vspace{2pt}\hrule\vspace{4pt}
+
+{{PROFESSIONAL_SUMMARY_SECTION}}
 
 \begin{multicols}{2}
 
@@ -263,6 +290,7 @@ COMPACT_TWO_COLUMN = r"""
 \section{Projects}
 {{PROJECT_ENTRIES}}
 
+{{CERTIFICATIONS_SECTION}}
 {{ACHIEVEMENTS_SECTION}}
 
 \end{multicols}
