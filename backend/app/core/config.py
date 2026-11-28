@@ -46,7 +46,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # ── App ─────────────────────────────────────────────────────────────────
+    # ── App ──────────────────────────────────────────────────────────────
     app_name: str = "AI Resume Builder"
     app_version: str = "2.0.0"
     debug: bool = False
@@ -54,16 +54,16 @@ class Settings(BaseSettings):
         "http://localhost:5173",
         "http://localhost:3000",
         "http://localhost:80",
-        "https://resume-builder-rho-sooty.vercel.app/"
+        "https://resume-builder-rho-sooty.vercel.app",
     ]
 
-    # ── MongoDB ──────────────────────────────────────────────────────────────
+    # ── MongoDB ──────────────────────────────────────────────────────────
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_db_name: str = "resume_builder"
     mongodb_max_pool_size: int = 20
     mongodb_min_pool_size: int = 5
 
-    # ── JWT ──────────────────────────────────────────────────────────────────
+    # ── JWT ──────────────────────────────────────────────────────────────
     jwt_secret_key: str = "change-me-in-production-supersecret-key"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24  # 24 hours
@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     # ── GitHub (Repo Fetch Agent) ─────────────────────────────────────────
     github_token: Optional[str] = None
 
-    # ── PDF / LaTeX backend ────────────────────────────────────────────────
+    # ── PDF / LaTeX backend ───────────────────────────────────────────────
     latex_backend: str = "latexonline"
     latex_online_url: str = "https://latexonline.cc/compile"
 
@@ -124,25 +124,31 @@ class Settings(BaseSettings):
     @field_validator("allowed_origins", mode="before")
     @classmethod
     def parse_allowed_origins(cls, value: str | list[str]) -> list[str]:
-        if not isinstance(value, str):
-            return value
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                return []
 
-        value = value.strip()
-        if not value:
-            return []
+            if value.startswith("["):
+                try:
+                    origins = json.loads(value)
+                except json.JSONDecodeError as exc:
+                    raise ValueError(
+                        "ALLOWED_ORIGINS must be a JSON array or comma-separated origins."
+                    ) from exc
+                if not isinstance(origins, list):
+                    raise ValueError("ALLOWED_ORIGINS must be a JSON array.")
+                value = origins
+            else:
+                value = [origin.strip() for origin in value.split(",")]
 
-        if value.startswith("["):
-            try:
-                origins = json.loads(value)
-            except json.JSONDecodeError as exc:
-                raise ValueError(
-                    "ALLOWED_ORIGINS must be a JSON array or comma-separated origins."
-                ) from exc
-            if not isinstance(origins, list):
-                raise ValueError("ALLOWED_ORIGINS must be a JSON array.")
-            return origins
-
-        return [origin.strip() for origin in value.split(",") if origin.strip()]
+        # CORS compares the Origin header literally; normalize a trailing slash
+        # so a configured URL origin matches the browser's slash-free Origin.
+        return [
+            origin.strip().rstrip("/")
+            for origin in value
+            if isinstance(origin, str) and origin.strip()
+        ]
 
     @property
     def has_gemini(self) -> bool:
