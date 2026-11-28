@@ -1,9 +1,15 @@
 import axios from 'axios'
 import { useAuthStore } from '@/store/useAuthStore'
 
-const API_BASE_URL = (
+const configuredApiBaseUrl = (
   import.meta.env.VITE_API_BASE_URL || '/api/v1'
 ).replace(/\/+$/, '')
+
+// The backend mounts every API route under /api/v1. Add that prefix when the
+// deployment environment variable contains only the Render service origin.
+const API_BASE_URL = /\/api\/v1$/i.test(configuredApiBaseUrl)
+  ? configuredApiBaseUrl
+  : `${configuredApiBaseUrl}/api/v1`
 
 const api = axios.create({
   baseURL: API_BASE_URL,

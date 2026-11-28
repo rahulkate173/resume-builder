@@ -21,8 +21,12 @@ def test_production_settings_require_a_strong_jwt_secret():
             ["https://app.example.com", "https://admin.example.com"],
         ),
         (
-            '["https://app.example.com", "https://admin.example.com"]',
+            ' ["https://app.example.com/", "https://admin.example.com"] ',
             ["https://app.example.com", "https://admin.example.com"],
+        ),
+        (
+            "https://app.example.com/",
+            ["https://app.example.com"],
         ),
     ],
 )
@@ -34,6 +38,19 @@ def test_allowed_origins_support_environment_value_formats(
     settings = Settings(_env_file=None, jwt_secret_key="s" * 48)
 
     assert settings.allowed_origins == expected
+
+
+def test_allowed_origins_normalize_trailing_slashes_in_lists():
+    settings = Settings(
+        _env_file=None,
+        allowed_origins=["https://app.example.com/", " https://admin.example.com/ "],
+        jwt_secret_key="s" * 48,
+    )
+
+    assert settings.allowed_origins == [
+        "https://app.example.com",
+        "https://admin.example.com",
+    ]
 
 
 @pytest.mark.parametrize(
