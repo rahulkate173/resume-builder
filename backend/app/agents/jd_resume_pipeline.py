@@ -18,7 +18,7 @@ Threshold for review: score >= 75 passes; otherwise regenerates (max 3 times).
 """
 
 from __future__ import annotations
-
+from langchain_tavily import TavilySearch
 import json
 import re
 from datetime import datetime
@@ -92,26 +92,49 @@ async def _web_search_agent(job_role: str, company: str, job_description: str) -
         return f"Company: {company}. Role: {job_role}.\n\nJob Description:\n{job_description}"
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                "https://api.tavily.com/search",
-                json={
-                    "api_key": settings.tavily_api_key,
-                    "query": f"{company} company overview products culture engineering",
-                    "max_results": 5,
-                    "search_depth": "basic",
-                    "include_answer": True,
-                },
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                answer = data.get("answer", "")
-                results = data.get("results", [])
-                snippets = "\n\n".join(
-                    f"[{r.get('title','')}]: {r.get('content','')[:300]}"
-                    for r in results[:3]
-                )
-                return f"Company Summary (Tavily):\n{answer}\n\nDetails:\n{snippets}"
+        # async with httpx.AsyncClient(timeout=20.0) as client:
+        #     resp = await client.post(
+        #         "https://api.tavily.com/search",
+        #         json={
+        #             "api_key": settings.tavily_api_key,
+        #             "query": f"{company} company overview products culture engineering",
+        #             "max_results": 5,
+        #             "search_depth": "basic",
+        #             "include_answer": True,
+        #         },
+        #     )
+        #     if resp.status_code == 200:
+        #         data = resp.json()
+        #         answer = data.get("answer", "")
+        #         results = data.get("results", [])
+        #         snippets = "\n\n".join(
+        #             f"[{r.get('title','')}]: {r.get('content','')[:300]}"
+        #             for r in results[:3]
+        #         )
+        tavily_search = TavilySearch(
+            max_results=5,
+            topic="general",
+            include_answer=True,
+            # include_raw_content=False,
+            # include_images=False,
+            # include_image_descriptions=False,
+            search_depth="basic",
+            # time_range="day",
+            # start_date=None,
+            # end_date=None,
+            # include_domains=None,
+            # exclude_domains=None,
+            # include_usage= False
+        )
+        # Basic usage
+        data = tavily_search.invoke({"query": f"{company} company overview products culture engineering"})
+        answer = data.get("answer","")
+        results = data.get("results", [])
+        snippets = "\n\n".join(
+        f"[{r.get('title','')}]: {r.get('content','')[:300]}"
+            for r in results[:3]
+        )
+        return f"Company Summary (Tavily):\n{answer}\n\nDetails:\n{snippets}"
     except Exception:
         pass
 
@@ -132,7 +155,7 @@ Return ONLY the summary paragraph — no bullet points, no headers.
 """)
 
 
-async def _summary_agent(company_info: str, job_role: str, job_description: str) -> str:
+async def _summary_agent(company_info: str, company: str, job_role: str, job_description: str) -> str:
     """Summarise company + JD into a focused paragraph for downstream agents."""
     if not settings.has_gemini:
         # Fallback: just truncate JD
@@ -140,8 +163,11 @@ async def _summary_agent(company_info: str, job_role: str, job_description: str)
 
     try:
         user_msg = dedent(f"""\
+## Company: {company}
+
 ## Company Intel
 {company_info}
+
 
 ## Job Role: {job_role}
 
@@ -525,6 +551,7 @@ async def _summarize_job(state: JDPipelineState) -> dict:
     return {
         "summary": await _summary_agent(
             state["company_info"],
+            state["company"],
             state["job_role"],
             state["job_description"],
         )
@@ -697,7 +724,7 @@ async def _run_jd_pipeline_legacy(
     company_info = await _web_search_agent(job_role, company, job_description)
 
     # — Agent 2: Short Summary ————————————————————————————————————
-    summary = await _summary_agent(company_info, job_role, job_description)
+    summary = await _summary_agent(company_info, company, job_role, job_description)
     result.summary = summary
 
     # — Agent 3: Profile extraction ———————————————————————————————
@@ -809,7 +836,7 @@ async def _run_jd_pipeline_stream_legacy(
 
     # Step 2
     yield JDPipelineStep("summary", "📝 Summarising company intel & JD…", 20).to_dict()
-    summary = await _summary_agent(company_info, job_role, job_description)
+    summary = await _summary_agent(company_info,company, job_role, job_description)
     result.summary = summary
 
     # Step 3
