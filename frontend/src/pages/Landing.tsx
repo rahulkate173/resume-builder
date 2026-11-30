@@ -5,6 +5,8 @@ import {
   Sparkles, Sun,
 } from 'lucide-react'
 
+type BackendStatus = 'checking' | 'online' | 'offline'
+
 const FEATURES = [
   {
     number: '01 / CREATE',
@@ -36,8 +38,14 @@ const TEMPLATES = [
   { name: 'Compact Two-Column', tag: 'COMPACT', desc: 'Experienced professionals' },
 ]
 
-export default function Landing() {
+export default function Landing({ backendStatus }: { backendStatus: BackendStatus }) {
   const [isDark, setIsDark] = useState(() => window.localStorage.getItem('app-theme') === 'dark')
+
+  const backendStatusLabel = {
+    checking: 'Backend is waking up or connecting',
+    online: 'Backend is online and healthy',
+    offline: 'Backend is unavailable; retrying',
+  }[backendStatus]
 
   const toggleTheme = () => {
     setIsDark((current) => {
@@ -53,6 +61,19 @@ export default function Landing() {
         <Link to="/" className="landing-brand" aria-label="ResumeBuilder AI home">
           <span className="landing-brand-mark"><FileText aria-hidden="true" /></span>
           <span>ResumeBuilder <span className="landing-brand-ai">AI</span></span>
+          <span
+            role="status"
+            aria-label={backendStatusLabel}
+            title={backendStatusLabel}
+            className={`h-2 w-2 rounded-full ${
+              backendStatus === 'online'
+                ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]'
+                : backendStatus === 'checking'
+                  ? 'bg-red-500 animate-pulse'
+                  : 'bg-red-500'
+            }`}
+          />
+          <span className="sr-only" aria-live="polite">{backendStatusLabel}</span>
         </Link>
 
         <nav className="landing-nav-links" aria-label="Main navigation">
