@@ -1,6 +1,7 @@
-import React from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import React, { useEffect, useState } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
+import { healthApi } from '@/api/client'
 import { useAuthStore } from '@/store/useAuthStore'
 import Landing from '@/pages/Landing'
 import Login from '@/pages/Login'
@@ -12,6 +13,8 @@ import UploadResumePage from '@/pages/UploadResumePage'
 import Profile from '@/pages/Profile'
 import Navbar from '@/components/Navbar'
 
+export type BackendStatus = 'checking' | 'online' | 'offline'
+
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((s) => s.token)
   return token ? <>{children}</> : <Navigate to="/login" replace />
@@ -22,9 +25,49 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   return token ? <Navigate to="/dashboard" replace /> : <>{children}</>
 }
 
-export default function App() {
+function AppRoutes() {
+  const location = useLocation()
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>('checking')
+
+  // Visiting the landing or sign-in page sends a lightweight health request to
+  // Render. On a sleeping instance, the request itself triggers startup; retry
+  // periodically until the service responds. No login credentials are involved.
+  useEffect(() => {
+    if (location.pathname !== '/' && location.pathname !== '/login') return
+
+    let active = true
+    let retryTimer: ReturnType<typeof setTimeout>
+
+    const checkBackend = async () => {
+      try {
+        await healthApi.check()
+        if (!active) return
+        setBackendStatus('online')
+        return
+      } catch {
+        // Render may need time to start a sleeping service.
+      }
+
+      if (!active) return
+      setBackendStatus('offline')
+      retryTimer = setTimeout(() => {
+        if (!active) return
+        setBackendStatus('checking')
+        void checkBackend()
+      }, 15_000)
+    }
+
+    setBackendStatus('checking')
+    void checkBackend()
+
+    return () => {
+      active = false
+      clearTimeout(retryTimer)
+    }
+  }, [location.pathname])
+
   return (
-    <BrowserRouter>
+    <>
       <Toaster
         position="top-right"
         toastOptions={{
@@ -39,8 +82,8 @@ export default function App() {
       />
       <Routes>
         {/* Public */}
-        <Route path="/" element={<Landing />} />
-        <Route path="/login"    element={<PublicRoute><Login /></PublicRoute>} />
+        <Route path="/" element={<Landing backendStatus={backendStatus} />} />
+        <Route path="/login"    element={<PublicRoute><Login backendStatus={backendStatus} /></PublicRoute>} />
         <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
 
         {/* Protected */}
@@ -54,6 +97,14 @@ export default function App() {
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+    </>
+  )
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
     </BrowserRouter>
   )
 }
