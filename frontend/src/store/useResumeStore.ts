@@ -11,6 +11,7 @@ export type ProjectEntry = {
 }
 export type CertificationEntry = { name: string; issuer: string; date: string; link: string }
 export type AchievementEntry   = { title: string; description: string }
+export type CustomLink = { label: string; url: string }
 
 export interface ResumeData {
   id: string | null
@@ -21,8 +22,10 @@ export interface ResumeData {
   template_key: string
   // Profile sections
   full_name: string; email: string; phone: string; location: string
-  linkedin: string; github: string; leetcode: string; codeforces: string
+  linkedin: string; github: string; linkedin_username: string; github_username: string
+  leetcode: string; codeforces: string
   portfolio: string; kaggle: string; twitter: string
+  custom_links: CustomLink[]
   professional_summary: string
   experience: ExperienceEntry[]
   education: EducationEntry[]
@@ -44,8 +47,10 @@ export const defaultResumeData: ResumeData = {
   id: null, title: '', job_role: '', company: '', job_description: '',
   template_key: 'executive',
   full_name: '', email: '', phone: '', location: '',
-  linkedin: '', github: '', leetcode: '', codeforces: '',
+  linkedin: '', github: '', linkedin_username: '', github_username: '',
+  leetcode: '', codeforces: '',
   portfolio: '', kaggle: '', twitter: '',
+  custom_links: [],
   professional_summary: '',
   experience: [], education: [], projects: [],
   certifications: [], achievements: [],

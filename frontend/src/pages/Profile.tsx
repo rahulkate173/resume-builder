@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Check, ExternalLink, Github, Loader2, Save, Search, UserRound } from 'lucide-react'
+import { ArrowLeft, Check, ExternalLink, Github, Loader2, Save, Search } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { profileApi } from '@/api/client'
-import type { ProjectEntry } from '@/store/useResumeStore'
+import FormEditor from '@/components/editor/FormEditor'
+import { useResumeStore, type ProjectEntry } from '@/store/useResumeStore'
 
 interface GitHubRepository {
   name: string
@@ -13,14 +14,6 @@ interface GitHubRepository {
   topics: string[]
   stars: number
   fork: boolean
-}
-
-interface SavedProfile {
-  github?: string
-  github_username?: string
-  linkedin?: string
-  linkedin_username?: string
-  projects?: ProjectEntry[]
 }
 
 function extractUsername(value: string | undefined, platform: 'github' | 'linkedin') {
@@ -61,9 +54,9 @@ function toProject(repo: GitHubRepository): ProjectEntry {
 }
 
 export default function Profile() {
-  const [githubUsername, setGithubUsername] = useState('')
-  const [linkedinUsername, setLinkedinUsername] = useState('')
-  const [projects, setProjects] = useState<ProjectEntry[]>([])
+  const { resume, setResume, setField, setActiveTab, markClean } = useResumeStore()
+  const projects = resume.projects
+  const githubUsername = resume.github_username
   const [repositories, setRepositories] = useState<GitHubRepository[]>([])
   const [selectedUrls, setSelectedUrls] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
@@ -74,10 +67,32 @@ export default function Profile() {
     const loadProfile = async () => {
       try {
         const { data } = await profileApi.get()
-        const profile = data as SavedProfile
-        setGithubUsername(extractUsername(profile.github_username || profile.github, 'github'))
-        setLinkedinUsername(extractUsername(profile.linkedin_username || profile.linkedin, 'linkedin'))
-        setProjects(profile.projects || [])
+        setResume({
+          full_name: data.full_name || '',
+          email: data.email || '',
+          phone: data.phone || '',
+          location: data.location || '',
+          linkedin: data.linkedin || '',
+          github: data.github || '',
+          linkedin_username: data.linkedin_username || extractUsername(data.linkedin, 'linkedin'),
+          github_username: data.github_username || extractUsername(data.github, 'github'),
+          leetcode: data.leetcode || '',
+          codeforces: data.codeforces || '',
+          portfolio: data.portfolio || '',
+          kaggle: data.kaggle || '',
+          twitter: data.twitter || '',
+          custom_links: data.custom_links || [],
+          professional_summary: data.professional_summary || '',
+          experience: data.experience || [],
+          education: data.education || [],
+          projects: data.projects || [],
+          certifications: data.certifications || [],
+          achievements: data.achievements || [],
+          skills: data.skills || [],
+          languages: data.languages || [],
+        })
+        setActiveTab('personal')
+        markClean()
       } catch {
         toast.error('Failed to load your profile.')
       } finally {
@@ -88,14 +103,31 @@ export default function Profile() {
   }, [])
 
   const saveProfile = async (profileProjects = projects) => {
-    const github = githubUsername.trim().replace(/^@/, '')
-    const linkedin = linkedinUsername.trim().replace(/^@/, '')
+    const github = resume.github_username.trim().replace(/^@/, '')
+    const linkedin = resume.linkedin_username.trim().replace(/^@/, '')
     await profileApi.update({
       github_username: github,
-      github: profileUrl('github', github),
+      github: resume.github || profileUrl('github', github),
       linkedin_username: linkedin,
-      linkedin: profileUrl('linkedin', linkedin),
+      linkedin: resume.linkedin || profileUrl('linkedin', linkedin),
+      full_name: resume.full_name,
+      email: resume.email,
+      phone: resume.phone,
+      location: resume.location,
+      leetcode: resume.leetcode,
+      codeforces: resume.codeforces,
+      portfolio: resume.portfolio,
+      kaggle: resume.kaggle,
+      twitter: resume.twitter,
+      custom_links: resume.custom_links,
+      professional_summary: resume.professional_summary,
+      experience: resume.experience,
+      education: resume.education,
       projects: profileProjects,
+      certifications: resume.certifications,
+      achievements: resume.achievements,
+      skills: resume.skills,
+      languages: resume.languages,
     })
   }
 
@@ -103,6 +135,7 @@ export default function Profile() {
     setSaving(true)
     try {
       await saveProfile()
+      markClean()
       toast.success('Profile saved. Your links and projects are ready for resume generation.')
     } catch (error: unknown) {
       const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
@@ -140,7 +173,8 @@ export default function Profile() {
     setSaving(true)
     try {
       await saveProfile(newProjects)
-      setProjects(newProjects)
+      setField('projects', newProjects)
+      markClean()
       setSelectedUrls([])
       toast.success(`${newProjects.length - projects.length} GitHub project${newProjects.length - projects.length === 1 ? '' : 's'} added to your profile.`)
     } catch (error: unknown) {
@@ -173,47 +207,27 @@ export default function Profile() {
         </Link>
 
         <div className="mb-6">
-          <h1 className="text-2xl font-bold text-white">Profile &amp; social accounts</h1>
+          <h1 className="text-2xl font-bold text-white">Resume profile</h1>
           <p className="text-sm text-zinc-500 mt-1">
-            Connect your accounts and bring public GitHub projects into your resume profile.
+            Add your resume details once. The agent will use this saved profile when creating resumes.
           </p>
         </div>
 
-        <section className="card p-5 space-y-5">
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="github-username" className="label flex items-center gap-2">
-                <Github className="w-3.5 h-3.5" /> GitHub username
-              </label>
-              <input
-                id="github-username"
-                className="input"
-                placeholder="octocat"
-                value={githubUsername}
-                onChange={(event) => setGithubUsername(event.target.value)}
-              />
-            </div>
-            <div>
-              <label htmlFor="linkedin-username" className="label flex items-center gap-2">
-                <UserRound className="w-3.5 h-3.5" /> LinkedIn username
-              </label>
-              <input
-                id="linkedin-username"
-                className="input"
-                placeholder="jane-doe"
-                value={linkedinUsername}
-                onChange={(event) => setLinkedinUsername(event.target.value)}
-              />
-            </div>
+        <section className="card overflow-hidden h-[640px]">
+          <FormEditor profileOnly />
+        </section>
+
+        <section className="card p-5 mt-5 space-y-4">
+          <div>
+            <h2 className="font-semibold text-white text-sm">Profile actions</h2>
+            <p className="text-xs text-zinc-600 mt-1">
+              Your saved profile is used for resume generation. You can still edit every field in the resume editor.
+            </p>
           </div>
-          <p className="text-xs text-zinc-600">
-            Public GitHub repositories can be imported below. LinkedIn profile links are saved to your resume;
-            importing profile data requires LinkedIn OAuth/API access.
-          </p>
           <div className="flex flex-wrap gap-2">
             <button onClick={handleSave} disabled={saving} className="btn-primary text-xs">
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              Save Profile
+              Save Profile Details
             </button>
             <button
               onClick={handleFetchRepositories}
@@ -221,9 +235,12 @@ export default function Profile() {
               className="btn-secondary text-xs"
             >
               {fetching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-              Fetch GitHub Repositories
+              <Github className="w-3.5 h-3.5" /> Fetch GitHub Repositories
             </button>
           </div>
+          <p className="text-xs text-zinc-600">
+            LinkedIn profile links are saved to your resume; importing LinkedIn data requires LinkedIn OAuth/API access.
+          </p>
         </section>
 
         {repositories.length > 0 && (

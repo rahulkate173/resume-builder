@@ -49,6 +49,51 @@ export default function PersonalSection() {
         ))}
       </div>
 
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="label">LinkedIn username</label>
+          <input className="input" placeholder="jane-doe"
+            value={resume.linkedin_username}
+            onChange={e => setField('linkedin_username', e.target.value)} />
+        </div>
+        <div>
+          <label className="label">GitHub username</label>
+          <input className="input" placeholder="janedoe"
+            value={resume.github_username}
+            onChange={e => setField('github_username', e.target.value)} />
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <p className="label mb-0">Custom links</p>
+          <button
+            type="button"
+            className="btn-ghost text-xs py-1 px-2"
+            onClick={() => setField('custom_links', [...resume.custom_links, { label: '', url: '' }])}
+          >
+            + Add link
+          </button>
+        </div>
+        {resume.custom_links.map((link, index) => (
+          <div key={index} className="grid grid-cols-[1fr_2fr_auto] gap-2">
+            <input className="input" aria-label={`Custom link ${index + 1} label`}
+              placeholder="Label" value={link.label}
+              onChange={e => setField('custom_links', resume.custom_links.map((item, i) =>
+                i === index ? { ...item, label: e.target.value } : item))} />
+            <input className="input" aria-label={`Custom link ${index + 1} URL`}
+              placeholder="https://example.com" value={link.url}
+              onChange={e => setField('custom_links', resume.custom_links.map((item, i) =>
+                i === index ? { ...item, url: e.target.value } : item))} />
+            <button type="button" className="btn-ghost text-xs text-zinc-500 hover:text-red-400"
+              aria-label={`Remove custom link ${index + 1}`}
+              onClick={() => setField('custom_links', resume.custom_links.filter((_, i) => i !== index))}>
+              Remove
+            </button>
+          </div>
+        ))}
+      </div>
+
       <div className="divider pt-1" />
       <p className="section-heading">Professional Summary</p>
       <textarea className="textarea" rows={4}

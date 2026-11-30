@@ -17,8 +17,9 @@ const TABS = [
   { key: 'skills',     label: 'Skills',       icon: Wrench      },
 ]
 
-export default function FormEditor() {
+export default function FormEditor({ profileOnly = false }: { profileOnly?: boolean }) {
   const { activeTab, setActiveTab } = useResumeStore()
+  const tabs = profileOnly ? TABS.filter(({ key }) => key !== 'job') : TABS
 
   const renderSection = () => {
     switch (activeTab) {
@@ -36,7 +37,7 @@ export default function FormEditor() {
     <div className="flex flex-col h-full">
       {/* Tabs */}
       <div className="flex overflow-x-auto border-b border-[#27272A] bg-[#09090B] px-2 pt-2 gap-0.5 shrink-0">
-        {TABS.map(({ key, label, icon: Icon }) => (
+        {tabs.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
             id={`tab-${key}`}
