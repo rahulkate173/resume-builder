@@ -40,11 +40,14 @@ export default function Editor() {
           location: profile.location || '',
           linkedin: profile.linkedin || '',
           github: profile.github || '',
+          linkedin_username: profile.linkedin_username || '',
+          github_username: profile.github_username || '',
           leetcode: profile.leetcode || '',
           codeforces: profile.codeforces || '',
           portfolio: profile.portfolio || '',
           kaggle: profile.kaggle || '',
           twitter: profile.twitter || '',
+          custom_links: profile.custom_links || [],
           professional_summary: profile.professional_summary || '',
           experience: profile.experience || [],
           education: profile.education || [],
@@ -118,9 +121,16 @@ export default function Editor() {
       // Save profile
       await profileApi.update({
         full_name: resume.full_name, email: resume.email, phone: resume.phone,
-        location: resume.location, linkedin: resume.linkedin, github: resume.github,
+        location: resume.location,
+        linkedin: resume.linkedin || (resume.linkedin_username
+          ? `https://www.linkedin.com/in/${resume.linkedin_username.trim().replace(/^@/, '')}`
+          : ''),
+        github: resume.github || (resume.github_username
+          ? `https://github.com/${resume.github_username.trim().replace(/^@/, '')}`
+          : ''),
+        linkedin_username: resume.linkedin_username, github_username: resume.github_username,
         leetcode: resume.leetcode, codeforces: resume.codeforces, portfolio: resume.portfolio,
-        kaggle: resume.kaggle, twitter: resume.twitter,
+        kaggle: resume.kaggle, twitter: resume.twitter, custom_links: resume.custom_links,
         professional_summary: resume.professional_summary,
         experience: resume.experience, education: resume.education,
         projects: resume.projects, certifications: resume.certifications,
