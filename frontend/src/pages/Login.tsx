@@ -5,7 +5,9 @@ import toast from 'react-hot-toast'
 import { authApi } from '@/api/client'
 import { useAuthStore } from '@/store/useAuthStore'
 
-export default function Login() {
+type BackendStatus = 'checking' | 'online' | 'offline'
+
+export default function Login({ backendStatus }: { backendStatus: BackendStatus }) {
   const navigate = useNavigate()
   const { setTokens, setUser } = useAuthStore()
   const [form, setForm] = useState({ username: '', password: '' })
@@ -31,14 +33,35 @@ export default function Login() {
     }
   }
 
+  const backendStatusLabel = {
+    checking: 'Backend is waking up or connecting',
+    online: 'Backend is online and healthy',
+    offline: 'Backend is unavailable; retrying',
+  }[backendStatus]
+
   return (
     <div className="min-h-screen bg-[#09090B] flex items-center justify-center px-4">
       <div className="w-full max-w-sm animate-slide-up">
 
-        {/* Logo */}
+        {/* Logo and live backend status */}
         <div className="flex flex-col items-center mb-8">
-          <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center mb-3 shadow-glow-md">
-            <FileText className="w-5 h-5 text-[#09090B]" />
+          <div className="flex items-center gap-2 mb-3">
+            <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center shadow-glow-md">
+              <FileText className="w-5 h-5 text-[#09090B]" />
+            </div>
+            <span
+              role="status"
+              aria-label={backendStatusLabel}
+              title={backendStatusLabel}
+              className={`h-2.5 w-2.5 rounded-full ${
+                backendStatus === 'online'
+                  ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)]'
+                  : backendStatus === 'checking'
+                    ? 'bg-red-500 animate-pulse'
+                    : 'bg-red-500'
+              }`}
+            />
+            <span className="sr-only" aria-live="polite">{backendStatusLabel}</span>
           </div>
           <h1 className="text-xl font-bold text-white">Sign in</h1>
           <p className="text-zinc-500 text-sm mt-1">to your Resume Builder account</p>
