@@ -1,40 +1,21 @@
-# ── FastAPI Backend Requirements ─────────────────────────────────────────────
-
-# Core
-fastapi==0.115.5
-uvicorn[standard]==0.32.0
-python-dotenv==1.0.1
-
-# Pydantic
-pydantic==2.10.1
-pydantic-settings==2.6.1
-pydantic[email]==2.10.1
-
-# Database (async Motor)
-motor==3.6.0
-pymongo==4.9.2
-dnspython==2.7.0
-
-# Auth
 bcrypt==4.2.1
-pyjwt==2.10.1
-
-# LLM — LangChain + LangGraph + Gemini
-langchain-core>=0.3.0,<2.0.0
-langchain-google-genai>=2.0.0,<5.0.0
-langgraph>=0.2.0,<2.0.0
-langsmith>=0.3.45,<1.0.0
-httpx>=0.28.0
-
-# PDF generation & parsing
-reportlab>=4.0.0
-pdfplumber>=0.11.0
-
-# File uploads
+email-validator==2.3.0
+fastapi==0.115.5
+google-genai==2.8.0
+httpx==0.29.0
+langchain-core==1.8.5
+langchain-google-genai==4.3.7
+langchain-tavily==0.2.18
+langgraph==1.2.24
+langsmith==0.16.3
+motor==3.6.0
+pdfplumber==0.11.10
+PyJWT==2.10.1
+pydantic==2.14.4
+pydantic-settings==2.6.1
+pymongo==4.9.2
+python-dotenv==1.0.1
 python-multipart==0.0.18
-
-# Rate limiting
-slowapi==0.1.9
-
-# Utilities
-orjson==3.10.12
+reportlab==5.1.0
+tenacity>=8.2.3,<9.2.0
+uvicorn==0.32.0
