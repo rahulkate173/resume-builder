@@ -181,7 +181,9 @@ describe('Navbar & Secrets page', () => {
     fireEvent.change(screen.getByLabelText(/Key Label/i), { target: { value: 'Fresh Key #2' } })
 
     getGeminiSpy.mockResolvedValue({ data: activeSecret } as any)
-    fireEvent.click(screen.getByRole('button', { name: /Save Changes & Start Again/i }))
+    const submitBtn = screen.getByRole('button', { name: /Save Changes & Start Again/i })
+    expect(submitBtn.closest('form')?.checkValidity()).toBe(true)
+    fireEvent.click(submitBtn)
 
     await waitFor(() => {
       expect(saveGeminiSpy).toHaveBeenCalledWith({

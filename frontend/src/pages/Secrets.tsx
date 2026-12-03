@@ -328,7 +328,6 @@ export default function Secrets() {
                     className="input font-mono"
                     min={100}
                     max={100000000}
-                    step={1000}
                     value={limitInput}
                     onChange={(e) => setLimitInput(e.target.value)}
                   />
