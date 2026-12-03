@@ -71,7 +71,14 @@ class Settings(BaseSettings):
 
     # ── Gemini (LangChain model for all agents) ────────────────────────────
     gemini_api_key: Optional[str] = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash"
+    gemini_fallback_models: list[str] = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.0-flash",
+        "gemini-3.6-flash",
+    ]
+    gemini_max_retries: int = 2
+    gemini_retry_base_delay_seconds: float = 1.5
 
     # ── Tavily (Web Search Agent) ─────────────────────────────────────────
     tavily_api_key: Optional[str] = None

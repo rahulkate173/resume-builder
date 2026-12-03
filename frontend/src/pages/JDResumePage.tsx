@@ -25,7 +25,7 @@ const AGENT_META: Record<string, { label: string }> = {
   profile:    { label: 'Profile Agent' },
   github:     { label: 'GitHub Repo Fetch' },
   generate:   { label: 'Generate Agent' },
-  review:     { label: 'Gemini Review' },
+  review:     { label: 'ATS Engine MCP Review' },
   pdf:        { label: 'PDF Agent' },
   save:       { label: 'Save' },
   pipeline:   { label: 'Pipeline' },

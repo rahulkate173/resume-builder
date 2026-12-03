@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.services.pdf_service import compile_latex_to_pdf, validate_latex
 from app.services.latex_templates import get_template, get_template_names
+from app.services.ats_mcp_service import evaluate_resume_with_ats_mcp
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
     has_effective_gemini,
@@ -28,7 +29,7 @@ from app.services.secrets_service import (
 
 settings = get_settings()
 
-MAX_ITER = 3
+MAX_ITER = 5
 
 # ── Step event type for SSE streaming ────────────────────────────────────────
 
@@ -121,23 +122,7 @@ Return ONLY the complete, compilable LaTeX source code.
         return _deterministic_fill(template_latex, profile, job_role, company)
 
 
-# ── Agent 2: Verifier ─────────────────────────────────────────────────────────
-
-_VERIFY_SYSTEM = dedent("""\
-You are a strict resume quality-assurance expert and LaTeX specialist.
-Evaluate the resume LaTeX source and return JSON ONLY:
-{
-  "passed": true/false,
-  "score": 0-100,
-  "issues": ["issue 1"],
-  "feedback": "Actionable feedback for the generator.",
-  "latex_valid": true/false,
-  "jd_match_score": 0-100,
-  "experience_relevance_score": 0-100
-}
-Score >= 80 → passed=true.
-""")
-
+# ── Agent 2: Verifier (Compile PDF + ATS Engine MCP) ──────────────────────────
 
 async def _run_agent2(
     job_role: str,
@@ -145,74 +130,38 @@ async def _run_agent2(
     job_description: str,
     profile: dict,
     latex_source: str,
-) -> dict:
-    """Verify LaTeX resume through LangChain, or use a structural check."""
-    import json as _json
+) -> tuple[dict, bool, Optional[bytes], str]:
+    """
+    Agent 2: Compile generated LaTeX to PDF using the free LaTeX compiler,
+    then evaluate ATS readiness (>80) and JD similarity (>75) via @veriworkly/ats-engine-mcp.
+    """
+    valid, issues = validate_latex(latex_source)
+    if not valid:
+        return (
+            {
+                "passed": False,
+                "score": 40,
+                "ats_score": 40,
+                "similarity_score": 0,
+                "issues": issues,
+                "feedback": f"Invalid LaTeX syntax: {'; '.join(issues)}",
+                "latex_valid": False,
+                "jd_match_score": 0,
+                "experience_relevance_score": 0,
+                "mode": "structural",
+            },
+            False,
+            None,
+            f"LaTeX validation failed: {'; '.join(issues)}",
+        )
 
-    if not has_effective_gemini(settings):
-        valid, issues = validate_latex(latex_source)
-        return {
-            "passed": valid,
-            "score": 80 if valid else 40,
-            "issues": issues,
-            "feedback": "Structural validation only (no Gemini key).",
-            "latex_valid": valid,
-            "jd_match_score": 75,
-            "experience_relevance_score": 75,
-        }
-
-    try:
-        profile_json = _json.dumps(profile, indent=2, default=str)
-        user_msg = dedent(f"""\
-## Job Role: {job_role} @ {company}
-
-## Job Description
-{job_description}
-
-## Candidate Profile
-{profile_json}
-
-## Generated LaTeX Resume
-```latex
-{latex_source[:5000]}
-```
-
-Evaluate and return JSON.
-""")
-        with use_agent_name("pipeline_verify"):
-            raw = await invoke_chat(
-                _VERIFY_SYSTEM,
-                user_msg,
-                temperature=0.0,
-                max_tokens=512,
-            )
-        import re as _re
-        m = _re.search(r"\{.*\}", raw, _re.DOTALL)
-        if m:
-            data = _json.loads(m.group())
-            return {
-                "passed": bool(data.get("passed", False)),
-                "score": int(data.get("score", 0)),
-                "issues": list(data.get("issues", [])),
-                "feedback": str(data.get("feedback", "")),
-                "latex_valid": bool(data.get("latex_valid", True)),
-                "jd_match_score": int(data.get("jd_match_score", 0)),
-                "experience_relevance_score": int(data.get("experience_relevance_score", 0)),
-            }
-    except GeminiKeyBlockedError:
-        raise
-    except Exception:
-        pass
-
-    return {
-        "passed": True,
-        "score": 75,
-        "issues": [],
-        "feedback": "Verifier unavailable.",
-        "latex_valid": True,
-        "jd_match_score": 75,
-        "experience_relevance_score": 75,
-    }
+    pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(latex_source)
+    evaluation = await evaluate_resume_with_ats_mcp(
+        pdf_bytes=pdf_bytes if pdf_success else None,
+        latex_source=latex_source,
+        job_description=job_description,
+    )
+    return evaluation, pdf_success, pdf_bytes, pdf_error
 
 
 # ── Main async pipeline ───────────────────────────────────────────────────────
@@ -264,7 +213,7 @@ async def _generate_resume(state: PipelineState) -> dict:
 
 
 async def _verify_resume(state: PipelineState) -> dict:
-    verification = await _run_agent2(
+    verification, pdf_success, pdf_bytes, pdf_error = await _run_agent2(
         job_role=state["job_role"],
         company=state["company"],
         job_description=state["job_description"],
@@ -275,6 +224,9 @@ async def _verify_resume(state: PipelineState) -> dict:
         "verification": verification,
         "iterations": state["iterations"] + 1,
         "feedback": verification.get("feedback", ""),
+        "pdf_success": pdf_success,
+        "pdf_bytes": pdf_bytes,
+        "pdf_error": pdf_error,
     }
 
 
@@ -285,7 +237,11 @@ def _route_after_verification(state: PipelineState) -> str:
 
 
 async def _finalize_pipeline(state: PipelineState) -> dict:
-    pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(state["latex_source"])
+    pdf_success = bool(state.get("pdf_success"))
+    pdf_bytes = state.get("pdf_bytes")
+    pdf_error = state.get("pdf_error", "")
+    if not pdf_success or not pdf_bytes:
+        pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(state["latex_source"])
     await _save_to_db(
         user_id=state["user_id"],
         resume_id=state.get("resume_id"),
@@ -386,9 +342,9 @@ async def _save_to_db(
             "verified": verification.get("passed", False),
             "verification_score": verification.get("score", 0),
             "verification_notes": verification.get("feedback", ""),
-            "jd_match_score": verification.get("jd_match_score", 0),
+            "jd_match_score": verification.get("similarity_score", verification.get("jd_match_score", 0)),
             "experience_relevance_score": verification.get("experience_relevance_score", 0),
-            "ats_score": verification.get("score", 0),
+            "ats_score": verification.get("ats_score", verification.get("score", 0)),
             "updated_at": datetime.utcnow(),
         }
         if resume_id:

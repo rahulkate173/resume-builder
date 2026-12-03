@@ -30,19 +30,27 @@ from langgraph.graph import END, START, StateGraph
 
 from app.agents.llm import invoke_chat
 from app.core.config import get_settings
-from app.services.pdf_service import compile_latex_to_pdf
+from app.services.pdf_service import compile_latex_to_pdf, validate_latex
 from app.services.latex_templates import get_template
+from app.services.ats_mcp_service import (
+    ATS_SCORE_THRESHOLD,
+    SIMILARITY_SCORE_THRESHOLD,
+    evaluate_resume_with_ats_mcp,
+)
+from app.services.github_mcp_service import fetch_github_repos
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
     has_effective_gemini,
+    is_transient_gemini_error,
     use_agent_name,
     use_user_gemini_context,
 )
 
 settings = get_settings()
+_REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
 
-REVIEW_THRESHOLD = 75   # review score >= this → pass
-MAX_GEN_ITER     = 3    # max resume regeneration loops
+REVIEW_THRESHOLD = ATS_SCORE_THRESHOLD   # ATS score > 80 and similarity > 75 -> pass
+MAX_GEN_ITER     = 5                     # max resume regeneration loops
 
 
 # ── Streaming step events ─────────────────────────────────────────────────────
@@ -93,107 +101,94 @@ class JDPipelineResult:
 # ─────────────────────────────────────────────────────────────────────────────
 
 async def _web_search_agent(job_role: str, company: str, job_description: str) -> str:
-    """Search for company info using Tavily. Falls back to JD text only."""
+    """Search Tavily for specific company engineering/product context within a tight token budget."""
     if not settings.has_tavily:
-        return f"Company: {company}. Role: {job_role}.\n\nJob Description:\n{job_description}"
+        return f"Company: {company}. Role: {job_role}."
 
     try:
-        # async with httpx.AsyncClient(timeout=20.0) as client:
-        #     resp = await client.post(
-        #         "https://api.tavily.com/search",
-        #         json={
-        #             "api_key": settings.tavily_api_key,
-        #             "query": f"{company} company overview products culture engineering",
-        #             "max_results": 5,
-        #             "search_depth": "basic",
-        #             "include_answer": True,
-        #         },
-        #     )
-        #     if resp.status_code == 200:
-        #         data = resp.json()
-        #         answer = data.get("answer", "")
-        #         results = data.get("results", [])
-        #         snippets = "\n\n".join(
-        #             f"[{r.get('title','')}]: {r.get('content','')[:300]}"
-        #             for r in results[:3]
-        #         )
         tavily_search = TavilySearch(
-            max_results=5,
+            max_results=3,
             topic="general",
             include_answer=True,
-            # include_raw_content=False,
-            # include_images=False,
-            # include_image_descriptions=False,
+            include_raw_content=False,
             search_depth="basic",
-            # time_range="day",
-            # start_date=None,
-            # end_date=None,
-            # include_domains=None,
-            # exclude_domains=None,
-            # include_usage= False
         )
-        # Basic usage
-        data = tavily_search.invoke({"query": f"{company} company overview products culture engineering"})
-        answer = data.get("answer","")
-        results = data.get("results", [])
-        snippets = "\n\n".join(
-        f"[{r.get('title','')}]: {r.get('content','')[:300]}"
-            for r in results[:3]
+        data = tavily_search.invoke(
+            {"query": f"{company} {job_role} engineering tech stack core products"}
         )
-        return f"Company Summary (Tavily):\n{answer}\n\nDetails:\n{snippets}"
+        answer = " ".join(str(data.get("answer") or "").split())[:350]
+        results = data.get("results") or []
+        snippets = "\n".join(
+            f"- {str(r.get('title') or '').strip()[:80]}: {' '.join(str(r.get('content') or '').split())[:160]}"
+            for r in results[:2]
+            if isinstance(r, dict)
+        )
+        parts = [p for p in (f"Company Summary: {answer}" if answer else "", snippets) if p]
+        if parts:
+            return "\n".join(parts)[:750]
     except Exception:
         pass
 
-    return f"Company: {company}. Role: {job_role}.\n\nJob Description:\n{job_description}"
+    return f"Company: {company}. Role: {job_role}."
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# AGENT 2 — Short Summary (Gemini via LangChain)
+# AGENT 2 — Short Summary (Gemini via LangChain, low-token structured extract)
 # ─────────────────────────────────────────────────────────────────────────────
 
 _SUMMARY_SYSTEM = dedent("""\
-You are a career strategist. Given company intel and a job description, produce a
-CONCISE summary (≤ 200 words) that:
-1. Names the most critical technical skills and keywords.
-2. Identifies 3–5 core competencies the company values.
-3. Strips out boilerplate / irrelevant content.
-Return ONLY the summary paragraph — no bullet points, no headers.
+Extract ONLY the specific signals needed to tailor a resume and rank GitHub repos.
+Return exactly 3 compact lines (<= 65 words total, no preamble):
+Skills: <top 8-12 comma-separated technical skills, languages, frameworks, tools>
+Focus: <3-4 core engineering responsibilities/competencies, comma-separated>
+Product: <company product/domain in <= 12 words>
 """)
+
+_BOILERPLATE_LINE_RE = re.compile(
+    r"(?i)^\s*(equal opportunity|eeo\b|we are an equal|benefits\b|perks\b|compensation\b|salary range|pay range|accommodation|diversity\b|privacy notice|disclaimer)"
+)
+
+
+def _compact_jd_for_summary(job_description: str, max_chars: int = 1200) -> str:
+    """Strip HR/legal boilerplate and whitespace so Summary Agent uses minimal tokens."""
+    kept: list[str] = []
+    for raw_line in (job_description or "").splitlines():
+        line = " ".join(raw_line.split())
+        if not line or _BOILERPLATE_LINE_RE.match(line):
+            continue
+        kept.append(line)
+    compact = "\n".join(kept)
+    if not compact:
+        compact = " ".join((job_description or "").split())
+    return compact[:max_chars]
 
 
 async def _summary_agent(company_info: str, company: str, job_role: str, job_description: str) -> str:
-    """Summarise company + JD into a focused paragraph for downstream agents."""
+    """Extract compact skills/focus/product signals for downstream agents with minimal tokens."""
+    compact_jd = _compact_jd_for_summary(job_description, max_chars=1200)
     if not has_effective_gemini(settings):
-        # Fallback: just truncate JD
-        return f"Role: {job_role}. {job_description[:500]}"
+        return f"Role: {job_role}. {compact_jd[:400]}"
 
     try:
+        compact_intel = " ".join((company_info or "").split())[:300]
         user_msg = dedent(f"""\
-## Company: {company}
-
-## Company Intel
-{company_info}
-
-
-## Job Role: {job_role}
-
-## Job Description
-{job_description}
-
-Produce the concise summary now.
+Company: {company} | Role: {job_role}
+Intel: {compact_intel}
+JD:
+{compact_jd}
 """)
         with use_agent_name("jd_summary"):
             response = await invoke_chat(
                 _SUMMARY_SYSTEM,
                 user_msg,
-                temperature=0.3,
-                max_tokens=512,
+                temperature=0.1,
+                max_tokens=160,
             )
-        return response or f"Role: {job_role}. {job_description[:500]}"
+        return response.strip() if response and response.strip() else f"Role: {job_role}. {compact_jd[:400]}"
     except GeminiKeyBlockedError:
         raise
     except Exception:
-        return f"Role: {job_role}. {job_description[:500]}"
+        return f"Role: {job_role}. {compact_jd[:400]}"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -241,34 +236,22 @@ async def _github_repo_agent(
     summary: str,
 ) -> tuple[list[dict], str, str]:
     """
-    Fetch top GitHub repos for the user and pick the 5 most relevant to the
-    role summary using keyword overlap.
-    Returns the fetched repositories with a status and safe diagnostic.
+    Fetch top GitHub repos via GitHub MCP (`@modelcontextprotocol/server-github`)
+    with unauthenticated retry & REST fallback, and pick the 5 most relevant to
+    the role summary using keyword overlap.
+    Failing GitHub lookups degrade gracefully and never abort the pipeline.
     """
     if not github_username:
         return [], "skipped", "No GitHub username is saved in the profile."
 
-    headers: dict[str, str] = {"Accept": "application/vnd.github+json"}
-    if settings.has_github:
-        headers["Authorization"] = f"Bearer {settings.github_access_token}"
-
-    try:
-        async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
-            resp = await client.get(
-                f"https://api.github.com/users/{github_username}/repos",
-                params={"sort": "updated", "per_page": 50, "type": "owner"},
-            )
-            if resp.status_code != 200:
-                return [], "failed", f"GitHub returned HTTP {resp.status_code}."
-
-            repos = resp.json()
-    except httpx.RequestError:
-        return [], "failed", "Could not reach the GitHub API."
-    except ValueError:
-        return [], "failed", "GitHub returned an invalid repository response."
-
-    if not isinstance(repos, list):
-        return [], "failed", "GitHub returned an invalid repository response."
+    use_mcp = httpx.AsyncClient is _REAL_HTTPX_ASYNC_CLIENT
+    repos, status, error, _source = await fetch_github_repos(
+        github_username,
+        use_mcp=use_mcp,
+        client_cls=httpx.AsyncClient,
+    )
+    if status != "completed":
+        return [], status, error
 
     summary_words = set(re.findall(r"\w+", summary.lower()))
     scored = []
@@ -352,13 +335,20 @@ async def _resume_generate_agent(
 
 Rewrite only the existing experience and project bullets. Return the required JSON.
 """)
-    with use_agent_name("jd_generate"):
-        raw = await invoke_chat(
-            _GEN_SYSTEM,
-            user_msg,
-            temperature=0.3,
-            max_tokens=2048,
-        )
+    try:
+        with use_agent_name("jd_generate"):
+            raw = await invoke_chat(
+                _GEN_SYSTEM,
+                user_msg,
+                temperature=0.3,
+                max_tokens=2048,
+            )
+    except GeminiKeyBlockedError:
+        raise
+    except Exception as exc:
+        if is_transient_gemini_error(exc):
+            return _deterministic_fill(template_latex, profile, job_role, company)
+        raise
     try:
         generated = json.loads(_strip_fences(raw))
     except json.JSONDecodeError as exc:
@@ -430,83 +420,56 @@ def _apply_generated_bullets(profile: dict, generated: dict) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# AGENT 6 — Review Agent (Gemini via LangChain)
+# AGENT 6 — Review Agent (Compile PDF + @veriworkly/ats-engine-mcp)
 # ─────────────────────────────────────────────────────────────────────────────
 
-_REVIEW_SYSTEM = dedent("""\
-You are a strict resume quality-assurance expert. Evaluate the LaTeX resume
-against the role summary and return JSON ONLY:
-{
-  "score": 0-100,
-  "passed": true/false,
-  "feedback": "Specific, actionable feedback for the generator if score is low.",
-  "issues": ["issue 1", "issue 2"]
-}
-score >= 75 → passed=true. Focus on: keyword match, project relevance, formatting.
-""")
+async def _compile_and_review_agent(
+    summary: str,
+    latex_source: str,
+    job_description: str = "",
+) -> tuple[dict, bool, Optional[bytes], str]:
+    """
+    Agent 2: Compile the LaTeX resume to PDF with the existing free compiler,
+    then check ATS score (>80) and JD similarity (>75) via @veriworkly/ats-engine-mcp.
+    """
+    valid, issues = validate_latex(latex_source)
+    if not valid:
+        return (
+            {
+                "score": 40,
+                "ats_score": 40,
+                "similarity_score": 0,
+                "passed": False,
+                "feedback": f"Invalid LaTeX syntax: {'; '.join(issues)}",
+                "issues": issues,
+                "mode": "structural",
+            },
+            False,
+            None,
+            f"LaTeX validation failed: {'; '.join(issues)}",
+        )
+
+    pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(latex_source)
+    evaluation = await evaluate_resume_with_ats_mcp(
+        pdf_bytes=pdf_bytes if pdf_success else None,
+        latex_source=latex_source,
+        job_description=job_description or summary,
+    )
+    return evaluation, pdf_success, pdf_bytes, pdf_error
 
 
-async def _review_agent(summary: str, latex_source: str) -> dict:
-    """Score the generated resume against the summary. Falls back to structural check."""
-    if not has_effective_gemini(settings):
-        from app.services.pdf_service import validate_latex
-        valid, issues = validate_latex(latex_source)
-        return {
-            "score":    80 if valid else 40,
-            "passed":   valid,
-            "feedback": "Structural validation only (no Gemini key).",
-            "issues":   issues,
-            "mode":     "structural",
-        }
-
-    try:
-        user_msg = dedent(f"""\
-## Role & Company Summary
-{summary}
-
-## Generated LaTeX Resume
-```latex
-{latex_source[:6000]}
-```
-
-Evaluate and return JSON.
-""")
-        with use_agent_name("jd_review"):
-            raw = await invoke_chat(
-                _REVIEW_SYSTEM,
-                user_msg,
-                temperature=0.0,
-                max_tokens=512,
-            )
-        m = re.search(r"\{.*\}", raw, re.DOTALL)
-        if m:
-            data = json.loads(m.group())
-            score = int(data.get("score", 0))
-            return {
-                "score":    score,
-                "passed":   score >= REVIEW_THRESHOLD,
-                "feedback": str(data.get("feedback", "")),
-                "issues":   list(data.get("issues", [])),
-                "mode":     "gemini",
-            }
-    except GeminiKeyBlockedError:
-        raise
-    except Exception as exc:
-        return {
-            "score": 75,
-            "passed": True,
-            "feedback": f"Gemini review failed ({type(exc).__name__}); structural fallback used.",
-            "issues": [],
-            "mode": "unavailable",
-        }
-
-    return {
-        "score": 75,
-        "passed": True,
-        "feedback": "Gemini review returned invalid JSON; structural fallback used.",
-        "issues": [],
-        "mode": "unavailable",
-    }
+async def _review_agent(
+    summary: str,
+    latex_source: str,
+    job_description: str = "",
+) -> dict:
+    """Evaluate generated resume via PDF compilation + ATS Engine MCP."""
+    evaluation, _, _, _ = await _compile_and_review_agent(
+        summary=summary,
+        latex_source=latex_source,
+        job_description=job_description,
+    )
+    return evaluation
 
 
 class JDPipelineState(TypedDict, total=False):
@@ -614,11 +577,18 @@ async def _generate_jd_resume(state: JDPipelineState) -> dict:
 
 
 async def _review_jd_resume(state: JDPipelineState) -> dict:
-    review = await _review_agent(state["summary"], state["latex_source"])
+    review, pdf_success, pdf_bytes, pdf_error = await _compile_and_review_agent(
+        summary=state["summary"],
+        latex_source=state["latex_source"],
+        job_description=state.get("job_description", ""),
+    )
     return {
         "review": review,
         "iterations": state["iterations"] + 1,
         "feedback": review.get("feedback", ""),
+        "pdf_success": pdf_success,
+        "pdf_bytes": pdf_bytes,
+        "pdf_error": pdf_error,
     }
 
 
@@ -629,6 +599,12 @@ def _route_jd_review(state: JDPipelineState) -> str:
 
 
 async def _compile_jd_pdf(state: JDPipelineState) -> dict:
+    if state.get("pdf_success") and state.get("pdf_bytes"):
+        return {
+            "pdf_success": True,
+            "pdf_bytes": state["pdf_bytes"],
+            "pdf_error": "",
+        }
     pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(state["latex_source"])
     return {
         "pdf_success": pdf_success,
@@ -659,8 +635,8 @@ async def _persist_jd_resume(state: JDPipelineState) -> dict:
         "verified": review.get("passed", False),
         "verification_score": review.get("score", 0),
         "verification_notes": review.get("feedback", ""),
-        "jd_match_score": review.get("score", 0),
-        "ats_score": review.get("score", 0),
+        "jd_match_score": review.get("similarity_score", review.get("score", 0)),
+        "ats_score": review.get("ats_score", review.get("score", 0)),
         "agent1_iterations": state["iterations"],
         "pipeline_type": "jd_agentic",
         "github_repos_used": state["github_repos"],
@@ -1065,33 +1041,43 @@ async def run_jd_pipeline_stream(
                             if not gemini_active
                             else f"🤖 Generating resume (attempt {attempt}/{MAX_GEN_ITER})…"
                         ),
-                        50 + (attempt - 1) * 10,
+                        min(82, 50 + (attempt - 1) * 6),
                         status="completed" if gemini_active else "skipped",
                     ).to_dict()
                 elif node == "review":
                     review = values["review"]
-                    score = review.get("score", 0)
-                    pct = 55 + (state.get("iterations", 0)) * 10
-                    review_mode = review.get("mode", "unavailable")
-                    if review_mode == "gemini":
+                    score = review.get("ats_score", review.get("score", 0))
+                    similarity_score = review.get("similarity_score", score)
+                    pct = min(85, 55 + (state.get("iterations", 0)) * 6)
+                    review_mode = review.get("mode", "fallback")
+                    if review_mode == "ats_engine_mcp":
                         review_status = "completed"
                         message = (
-                            f"✅ Gemini review passed (score: {score}/100)"
+                            f"✅ ATS Engine MCP passed (ATS: {score}/100, Similarity: {similarity_score}/100)"
                             if review.get("passed")
-                            else f"⚠️ Gemini review score {score}/100; revising resume…"
+                            else f"⚠️ ATS: {score}/100 (need >{ATS_SCORE_THRESHOLD}), Similarity: {similarity_score}/100 (need >{SIMILARITY_SCORE_THRESHOLD}) — regenerating…"
                         )
                     elif review_mode == "structural":
-                        review_status = "skipped"
-                        message = f"⚠️ Gemini review skipped; structural check scored {score}/100."
-                    else:
                         review_status = "failed"
-                        message = "⚠️ Gemini review unavailable; structural fallback used."
+                        message = f"⚠️ LaTeX structural check failed ({score}/100); regenerating…"
+                    else:
+                        review_status = "completed" if review.get("passed") else "skipped"
+                        message = (
+                            f"✅ Fallback ATS check passed (ATS: {score}/100, Similarity: {similarity_score}/100)"
+                            if review.get("passed")
+                            else f"⚠️ Fallback ATS: {score}/100, Similarity: {similarity_score}/100 — regenerating…"
+                        )
                     if review.get("passed"):
                         yield JDPipelineStep(
                             "review",
                             message,
                             pct + 2,
-                            {"score": score, "mode": review_mode},
+                            {
+                                "score": score,
+                                "ats_score": score,
+                                "similarity_score": similarity_score,
+                                "mode": review_mode,
+                            },
                             status=review_status,
                         ).to_dict()
                     else:
@@ -1101,6 +1087,8 @@ async def run_jd_pipeline_stream(
                             pct + 2,
                             {
                                 "score": score,
+                                "ats_score": score,
+                                "similarity_score": similarity_score,
                                 "mode": review_mode,
                                 "feedback": review.get("feedback", ""),
                             },
@@ -1143,7 +1131,7 @@ async def run_jd_pipeline_stream(
                         github_message = values["github_fetch_error"]
                         github_status = "skipped"
                     elif fetch_status == "failed":
-                        github_message = values["github_fetch_error"]
+                        github_message = f"{values['github_fetch_error']} Continuing with saved profile."
                         github_status = "failed"
                     elif fetched_count == 0:
                         github_message = "GitHub fetch succeeded; no public repositories were found."

@@ -240,7 +240,34 @@ def classify_gemini_error(exc: Exception) -> tuple[bool, str, str]:
         return True, "quota_exhausted", f"Quota / free-tier limit reached ({name}): {msg[:180]}"
     if any(marker in haystack for marker in auth_markers):
         return True, "key_blocked_or_invalid", f"API key rejected or blocked ({name}): {msg[:180]}"
+    if any(
+        marker in haystack
+        for marker in ("503", "unavailable", "high demand", "overloaded", "502", "504", "timeout")
+    ):
+        return False, "model_unavailable", f"Transient model demand/availability error ({name}): {msg[:180]}"
     return False, name, msg[:180]
+
+
+def is_transient_gemini_error(exc: Exception) -> bool:
+    """Return True for temporary 503/high-demand/timeout/model-availability errors."""
+    haystack = f"{type(exc).__name__} {exc}".lower()
+    transient_markers = (
+        "503",
+        "502",
+        "504",
+        "500",
+        "unavailable",
+        "high demand",
+        "overloaded",
+        "try again later",
+        "temporarily",
+        "timed out",
+        "timeout",
+        "connection",
+        "not found",
+        "404",
+    )
+    return any(marker in haystack for marker in transient_markers)
 
 
 async def record_gemini_usage(
@@ -251,6 +278,7 @@ async def record_gemini_usage(
     total_tokens: int = 0,
     latency_ms: int = 0,
     agent: Optional[str] = None,
+    model_name: Optional[str] = None,
     block_reason: Optional[str] = None,
     error_code: Optional[str] = None,
     estimated: bool = False,
@@ -275,7 +303,7 @@ async def record_gemini_usage(
         "masked_key": ctx.masked_key or "",
         "key_label": ctx.key_label or "Gemini Key",
         "source": ctx.source,
-        "model": settings.gemini_model,
+        "model": model_name or settings.gemini_model,
         "agent": resolved_agent,
         "status": status,
         "prompt_tokens": int(prompt_tokens),

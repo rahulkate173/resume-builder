@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { ArrowLeft, Check, ExternalLink, Github, Loader2, Save, Search } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Check, ExternalLink, Github, Loader2, Save, Search, Upload } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { profileApi } from '@/api/client'
@@ -62,35 +62,42 @@ export default function Profile() {
   const [loading, setLoading] = useState(true)
   const [fetching, setFetching] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [blankFields, setBlankFields] = useState<string[] | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const applyProfileData = (data: Record<string, any>) => {
+    setResume({
+      full_name: data.full_name || '',
+      email: data.email || '',
+      phone: data.phone || '',
+      location: data.location || '',
+      linkedin: data.linkedin || '',
+      github: data.github || '',
+      linkedin_username: data.linkedin_username || extractUsername(data.linkedin, 'linkedin'),
+      github_username: data.github_username || extractUsername(data.github, 'github'),
+      leetcode: data.leetcode || '',
+      codeforces: data.codeforces || '',
+      portfolio: data.portfolio || '',
+      kaggle: data.kaggle || '',
+      twitter: data.twitter || '',
+      custom_links: data.custom_links || [],
+      professional_summary: data.professional_summary || '',
+      experience: data.experience || [],
+      education: data.education || [],
+      projects: data.projects || [],
+      certifications: data.certifications || [],
+      achievements: data.achievements || [],
+      skills: data.skills || [],
+      languages: data.languages || [],
+    })
+  }
 
   useEffect(() => {
     const loadProfile = async () => {
       try {
         const { data } = await profileApi.get()
-        setResume({
-          full_name: data.full_name || '',
-          email: data.email || '',
-          phone: data.phone || '',
-          location: data.location || '',
-          linkedin: data.linkedin || '',
-          github: data.github || '',
-          linkedin_username: data.linkedin_username || extractUsername(data.linkedin, 'linkedin'),
-          github_username: data.github_username || extractUsername(data.github, 'github'),
-          leetcode: data.leetcode || '',
-          codeforces: data.codeforces || '',
-          portfolio: data.portfolio || '',
-          kaggle: data.kaggle || '',
-          twitter: data.twitter || '',
-          custom_links: data.custom_links || [],
-          professional_summary: data.professional_summary || '',
-          experience: data.experience || [],
-          education: data.education || [],
-          projects: data.projects || [],
-          certifications: data.certifications || [],
-          achievements: data.achievements || [],
-          skills: data.skills || [],
-          languages: data.languages || [],
-        })
+        applyProfileData(data)
         setActiveTab('personal')
         markClean()
       } catch {
@@ -185,6 +192,34 @@ export default function Profile() {
     }
   }
 
+  const handleUploadOldResume = async (file: File) => {
+    const ok = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf') || file.name.toLowerCase().endsWith('.txt')
+    if (!ok) {
+      toast.error('Only PDF or .txt resume files are supported.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('File too large (max 5 MB).')
+      return
+    }
+
+    setUploading(true)
+    try {
+      const { data } = await profileApi.parseResume(file, true)
+      const nextProfile = data.profile || data.parsed || {}
+      applyProfileData(nextProfile)
+      markClean()
+      setBlankFields(Array.isArray(data.blank_fields) ? data.blank_fields : [])
+      toast.success('Old resume imported and saved to your profile! Any missing fields are blank for manual entry.')
+    } catch (error: unknown) {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Failed to parse and import resume.')
+    } finally {
+      setUploading(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
   const toggleRepository = (url: string) => {
     setSelectedUrls((selected) => selected.includes(url)
       ? selected.filter((item) => item !== url)
@@ -206,12 +241,53 @@ export default function Profile() {
           <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
         </Link>
 
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold text-white">Resume profile</h1>
-          <p className="text-sm text-zinc-500 mt-1">
-            Add your resume details once. The agent will use this saved profile when creating resumes.
-          </p>
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-white">Resume profile</h1>
+            <p className="text-sm text-zinc-500 mt-1">
+              Add your details manually or upload an old resume to auto-fill and save your profile. Missing fields stay blank so you can fill them in.
+            </p>
+          </div>
+          <div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,.txt"
+              className="hidden"
+              data-testid="profile-resume-file-input"
+              onChange={(e) => {
+                const selected = e.target.files?.[0]
+                if (selected) void handleUploadOldResume(selected)
+              }}
+            />
+            <button
+              id="profile-upload-resume-btn"
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="btn-secondary text-xs"
+            >
+              {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              {uploading ? 'Importing Resume…' : 'Upload Old Resume'}
+            </button>
+          </div>
         </div>
+
+        {blankFields !== null && (
+          <div className="card p-4 mb-5 border-emerald-500/30 bg-emerald-500/5 text-xs space-y-1">
+            <p className="font-semibold text-white">
+              Resume imported directly into your saved profile.
+            </p>
+            {blankFields.length > 0 ? (
+              <p className="text-zinc-400">
+                Left blank (not found in resume — add manually below):{' '}
+                <span className="text-zinc-200">{blankFields.join(', ')}</span>
+              </p>
+            ) : (
+              <p className="text-emerald-400">All profile sections were populated from your resume.</p>
+            )}
+          </div>
+        )}
 
         <section className="card overflow-hidden h-[640px]">
           <FormEditor profileOnly />
@@ -228,6 +304,15 @@ export default function Profile() {
             <button onClick={handleSave} disabled={saving} className="btn-primary text-xs">
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
               Save Profile Details
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="btn-secondary text-xs"
+            >
+              {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              Upload Resume
             </button>
             <button
               onClick={handleFetchRepositories}

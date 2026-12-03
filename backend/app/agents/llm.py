@@ -1,7 +1,9 @@
-"""Shared LangChain integration for Gemini-backed agents."""
+"""Shared LangChain integration for Gemini-backed agents with transient 503 retry & model fallback."""
 
 from __future__ import annotations
 
+import asyncio
+from contextvars import ContextVar
 import time
 from typing import Optional
 
@@ -12,8 +14,32 @@ from app.services.secrets_service import (
     extract_token_usage,
     get_active_gemini_context,
     get_effective_gemini_api_key,
+    is_transient_gemini_error,
     record_gemini_usage,
 )
+
+_active_model_override: ContextVar[Optional[str]] = ContextVar(
+    "active_gemini_model_override", default=None
+)
+
+
+def get_active_gemini_model() -> str:
+    """Return the active Gemini model ID (override if falling back, else configured primary)."""
+    override = _active_model_override.get()
+    if override:
+        return override
+    return get_settings().gemini_model
+
+
+def _candidate_models() -> list[str]:
+    settings = get_settings()
+    candidates = [settings.gemini_model, *getattr(settings, "gemini_fallback_models", [])]
+    ordered: list[str] = []
+    for name in candidates:
+        cleaned = (name or "").strip()
+        if cleaned and cleaned not in ordered:
+            ordered.append(cleaned)
+    return ordered or ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
 
 
 def build_chat_model(
@@ -21,6 +47,7 @@ def build_chat_model(
     temperature: float = 0.2,
     max_tokens: int = 1024,
     api_key: Optional[str] = None,
+    model: Optional[str] = None,
 ):
     """Create a LangChain chat model configured for Gemini."""
     settings = get_settings()
@@ -28,13 +55,15 @@ def build_chat_model(
     if not effective_key:
         raise RuntimeError("GEMINI_API_KEY is not configured.")
 
+    effective_model = model or get_active_gemini_model()
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     return ChatGoogleGenerativeAI(
-        model=settings.gemini_model,
+        model=effective_model,
         google_api_key=effective_key,
         temperature=temperature,
         max_output_tokens=max_tokens,
+        retries=2,
     )
 
 
@@ -46,7 +75,10 @@ async def invoke_chat(
     max_tokens: int = 1024,
     agent_name: Optional[str] = None,
 ) -> str:
-    """Invoke Gemini through LangChain, track token/block observability, and return text."""
+    """
+    Invoke Gemini through LangChain with transient 503 backoff retries and automatic
+    fallback to lighter Gemini 3.x models before failing.
+    """
     from langchain_core.messages import HumanMessage, SystemMessage
 
     ctx = get_active_gemini_context()
@@ -56,53 +88,99 @@ async def invoke_chat(
             or "Your Gemini API key is blocked or free-tier quota is exhausted. Update your API key in Secrets."
         )
 
+    settings = get_settings()
+    models = _candidate_models()
+    max_primary_trials = max(1, int(getattr(settings, "gemini_max_retries", 2)))
+    base_delay = max(0.0, float(getattr(settings, "gemini_retry_base_delay_seconds", 1.5)))
+    messages = [
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ]
+
     started = time.monotonic()
-    try:
-        response = await build_chat_model(
-            temperature=temperature,
-            max_tokens=max_tokens,
-        ).ainvoke(
-            [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=user_prompt),
-            ]
-        )
-    except Exception as exc:
-        latency_ms = int((time.monotonic() - started) * 1000)
-        is_blocked, error_code, reason = classify_gemini_error(exc)
-        await record_gemini_usage(
-            status="blocked" if is_blocked else "error",
-            latency_ms=latency_ms,
-            agent=agent_name,
-            block_reason=reason,
-            error_code=error_code,
-        )
-        if is_blocked:
-            raise GeminiKeyBlockedError(reason) from exc
-        raise
+    last_exc: Optional[Exception] = None
+    last_model = models[0]
+
+    for model_idx, candidate_model in enumerate(models):
+        trials = max_primary_trials if model_idx == 0 else 1
+        token = _active_model_override.set(candidate_model)
+        try:
+            for attempt in range(1, trials + 1):
+                last_model = candidate_model
+                try:
+                    response = await build_chat_model(
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                    ).ainvoke(messages)
+
+                    latency_ms = int((time.monotonic() - started) * 1000)
+                    if isinstance(response.content, str):
+                        text = response.content
+                    else:
+                        text = "".join(
+                            part.get("text", "")
+                            for part in response.content
+                            if isinstance(part, dict)
+                        )
+
+                    prompt_tokens, completion_tokens, total_tokens, estimated = extract_token_usage(
+                        response,
+                        f"{system_prompt}\n{user_prompt}",
+                        text,
+                    )
+                    await record_gemini_usage(
+                        status="success",
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=total_tokens,
+                        latency_ms=latency_ms,
+                        agent=agent_name,
+                        model_name=candidate_model,
+                        estimated=estimated,
+                    )
+                    return text
+                except Exception as exc:
+                    last_exc = exc
+                    is_blocked, error_code, reason = classify_gemini_error(exc)
+                    if is_blocked:
+                        latency_ms = int((time.monotonic() - started) * 1000)
+                        await record_gemini_usage(
+                            status="blocked",
+                            latency_ms=latency_ms,
+                            agent=agent_name,
+                            model_name=candidate_model,
+                            block_reason=reason,
+                            error_code=error_code,
+                        )
+                        raise GeminiKeyBlockedError(reason) from exc
+
+                    if not is_transient_gemini_error(exc):
+                        latency_ms = int((time.monotonic() - started) * 1000)
+                        await record_gemini_usage(
+                            status="error",
+                            latency_ms=latency_ms,
+                            agent=agent_name,
+                            model_name=candidate_model,
+                            block_reason=reason,
+                            error_code=error_code,
+                        )
+                        raise
+
+                    has_more_attempts = (attempt < trials) or (model_idx < len(models) - 1)
+                    if has_more_attempts and base_delay > 0:
+                        await asyncio.sleep(base_delay * attempt)
+        finally:
+            _active_model_override.reset(token)
 
     latency_ms = int((time.monotonic() - started) * 1000)
-    if isinstance(response.content, str):
-        text = response.content
-    else:
-        text = "".join(
-            part.get("text", "")
-            for part in response.content
-            if isinstance(part, dict)
-        )
-
-    prompt_tokens, completion_tokens, total_tokens, estimated = extract_token_usage(
-        response,
-        f"{system_prompt}\n{user_prompt}",
-        text,
-    )
+    assert last_exc is not None
+    _, error_code, reason = classify_gemini_error(last_exc)
     await record_gemini_usage(
-        status="success",
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        total_tokens=total_tokens,
+        status="error",
         latency_ms=latency_ms,
         agent=agent_name,
-        estimated=estimated,
+        model_name=last_model,
+        block_reason=reason,
+        error_code=error_code,
     )
-    return text
+    raise last_exc

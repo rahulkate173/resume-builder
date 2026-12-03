@@ -336,9 +336,9 @@ async def test_reactivate_blocked_gemini_key(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_parse_resume_uses_user_secret_and_surfaces_block_error(client, monkeypatch):
+async def test_generate_summary_uses_user_secret_and_surfaces_block_error(client, monkeypatch):
     headers = await _create_user_headers(client)
-    user_key = "AIzaSyResumeParseKey8888"
+    user_key = "AIzaSySummaryKey8888"
     await client.put(
         "/api/v1/secrets/gemini",
         headers=headers,
@@ -357,12 +357,17 @@ async def test_parse_resume_uses_user_secret_and_surfaces_block_error(client, mo
 
     monkeypatch.setattr(llm, "build_chat_model", fake_chat_builder)
 
-    resume_text = b"Jane Doe\njane@example.com\nSoftware Engineer with 5 years Python experience at Acme Corp."
     resp = await client.post(
-        "/api/v1/profiles/parse-resume",
+        "/api/v1/agents/generate-summary",
         headers=headers,
-        files={"file": ("resume.txt", resume_text, "text/plain")},
+        json={
+            "job_role": "Backend Engineer",
+            "job_description": "Build Python FastAPI services",
+            "seniority": "senior",
+        },
     )
-    assert resp.status_code == 429
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "failed"
+    assert "quota" in resp.json()["error"].lower()
     assert seen_keys == [user_key]
     assert (await client.get("/api/v1/secrets/gemini", headers=headers)).json()["status"] == "blocked"
