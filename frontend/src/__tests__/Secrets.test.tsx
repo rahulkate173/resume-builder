@@ -48,7 +48,7 @@ describe('Navbar & Secrets page', () => {
       free_tier_token_limit: 1000,
       tokens_consumed_current_key: 650,
       requests_current_key: 3,
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash',
       server_fallback_available: false,
       updated_at: '2026-12-03T10:00:00',
     }

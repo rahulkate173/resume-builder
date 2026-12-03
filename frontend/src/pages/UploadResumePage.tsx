@@ -119,13 +119,17 @@ export default function UploadResumePage() {
 
   // ── Save ────────────────────────────────────────────────────────────────────
 
-  const handleSave = async (destination: 'editor' | 'jd' = 'editor') => {
+  const handleSave = async (destination: 'profile' | 'editor' | 'jd' = 'editor') => {
     if (!parsed) return
     setSaving(true)
     try {
       await profileApi.update(parsed as unknown as Record<string, unknown>)
       toast.success('Profile saved from your resume!')
-      navigate(destination === 'jd' ? '/jd-resume' : '/editor/new')
+      if (destination === 'profile') {
+        navigate('/profile')
+      } else {
+        navigate(destination === 'jd' ? '/jd-resume' : '/editor/new')
+      }
     } catch {
       toast.error('Failed to save profile.')
     } finally {
@@ -156,7 +160,7 @@ export default function UploadResumePage() {
             </span>
           </h1>
           <p className="text-zinc-500 text-sm leading-relaxed">
-            Upload your existing PDF resume — our AI extracts your profile details automatically.
+            Upload your existing PDF resume — PyMuPDF extracts your text &amp; links and maps them straight to your profile with zero AI tokens.
             Review, then save to your profile with one click.
           </p>
         </div>
@@ -230,7 +234,7 @@ export default function UploadResumePage() {
             className="btn-primary w-full justify-center py-3 text-base mb-8 animate-slide-up"
           >
             {parsing ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileText className="w-5 h-5" />}
-            {parsing ? 'Extracting & Parsing…' : 'Parse Resume with AI'}
+            {parsing ? 'Extracting & Mapping…' : 'Extract & Map to Profile'}
             {!parsing && <ArrowRight className="w-4 h-4" />}
           </button>
         )}
@@ -240,10 +244,10 @@ export default function UploadResumePage() {
           <div className="card p-6 mb-8 animate-slide-up">
             <div className="flex items-center gap-3 mb-4">
               <Loader2 className="w-5 h-5 text-violet-400 animate-spin" />
-              <span className="text-sm font-medium text-white">AI is reading your resume…</span>
+              <span className="text-sm font-medium text-white">Extracting your resume with PyMuPDF…</span>
             </div>
             <div className="space-y-2">
-              {['Extracting text from PDF…', 'Identifying sections…', 'Parsing with Gemini AI…', 'Structuring profile data…'].map((s, i) => (
+              {['Extracting text & hyperlinks from PDF…', 'Detecting resume sections…', 'Mapping fields to your profile…', 'Leaving missing fields blank for manual edit…'].map((s, i) => (
                 <div key={i} className="flex items-center gap-2 text-xs text-zinc-500">
                   <div className="w-1.5 h-1.5 rounded-full bg-violet-500/50" />
                   {s}
@@ -397,15 +401,23 @@ export default function UploadResumePage() {
             )}
 
             {/* Save actions */}
-            <div className="flex gap-3 pt-2">
+            <div className="flex flex-wrap gap-3 pt-2">
               <button
                 id="save-parsed-profile-btn"
-                onClick={() => handleSave()}
+                onClick={() => handleSave('profile')}
                 disabled={saving}
                 className="btn-primary flex-1 justify-center py-3 text-sm"
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                {saving ? 'Saving to Profile…' : 'Save to My Profile'}
+                {saving ? 'Saving to Profile…' : 'Save & Edit in Profile'}
+              </button>
+              <button
+                onClick={() => handleSave('editor')}
+                disabled={saving}
+                className="btn-secondary text-sm disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+                {saving ? 'Saving Profile…' : 'Save & Open Editor'}
               </button>
               <button
                 onClick={() => handleSave('jd')}

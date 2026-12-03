@@ -126,7 +126,7 @@ export default function Dashboard() {
                 <span className="dashboard-feature-tag">NEW</span>
               </span>
               <span className="dashboard-feature-description">
-                Upload a PDF — AI extracts your profile automatically.
+                Upload a PDF — extracts and maps your profile directly without AI.
               </span>
             </span>
             <ArrowRight className="dashboard-feature-arrow" aria-hidden="true" />

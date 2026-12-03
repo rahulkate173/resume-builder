@@ -63,10 +63,10 @@ export const profileApi = {
   update: (data: Record<string, unknown>) => api.put('/profiles/me', data),
   githubRepos: (githubUsername: string) =>
     api.post('/profiles/github/repos', { github_username: githubUsername }),
-  parseResume: (file: File) => {
+  parseResume: (file: File, apply = false) => {
     const form = new FormData()
     form.append('file', file)
-    return api.post('/profiles/parse-resume', form, {
+    return api.post(`/profiles/parse-resume${apply ? '?apply=true' : ''}`, form, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 60_000,
     })

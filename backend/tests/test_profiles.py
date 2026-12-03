@@ -106,3 +106,109 @@ async def test_github_repositories_return_public_project_data(client, auth_heade
     assert resp.status_code == 200
     assert resp.json()["repositories"][0]["name"] == "sample-project"
     assert resp.json()["repositories"][0]["topics"] == ["fastapi"]
+
+
+@pytest.mark.asyncio
+async def test_parse_resume_apply_updates_profile_and_leaves_missing_fields_blank(
+    client, auth_headers
+):
+    # Real PyMuPDF PDF generation + deterministic parsing (zero AI calls!)
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (50, 50),
+        "\n".join(
+            [
+                "Rahul Kate",
+                "rahul@example.com | +91 9325484464 | Pune, India",
+                "https://github.com/rahulkate173 | https://www.linkedin.com/in/rahulkate",
+                "Technical Skills",
+                "Skills: Python, FastAPI, Docker",
+                "Languages: Python, TypeScript",
+                "Experience",
+                "Acme Corp | Software Engineer | Jan 2023 - Present",
+                "- Built scalable backend microservices",
+                "Projects",
+                "Resume Builder | Python, React",
+                "- Created deterministic PDF resume parser",
+            ]
+        ),
+    )
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    resp = await client.post(
+        "/api/v1/profiles/parse-resume?apply=true",
+        headers=auth_headers,
+        files={"file": ("old_resume.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["applied"] is True
+    assert body["parser"] == "pymupdf"
+    assert body["parsed"]["full_name"] == "Rahul Kate"
+    assert body["parsed"]["email"] == "rahul@example.com"
+    assert body["parsed"]["github_username"] == "rahulkate173"
+    assert body["parsed"]["linkedin_username"] == "rahulkate"
+    assert "Python" in body["parsed"]["skills"]
+    assert "TypeScript" in body["parsed"]["languages"]
+    assert len(body["parsed"]["experience"]) == 1
+    assert len(body["parsed"]["projects"]) == 1
+    assert body["parsed"]["leetcode"] == ""
+    assert body["parsed"]["certifications"] == []
+    assert "LeetCode" in body["blank_fields"]
+    assert "Certifications" in body["blank_fields"]
+
+    # Confirm DB profile was directly updated
+    me_resp = await client.get("/api/v1/profiles/me", headers=auth_headers)
+    assert me_resp.status_code == 200
+    me = me_resp.json()
+    assert me["full_name"] == "Rahul Kate"
+    assert me["github_username"] == "rahulkate173"
+    assert "FastAPI" in me["skills"]
+    assert me["leetcode"] == ""
+    assert me["certifications"] == []
+
+    # User can manually fill any blank fields afterward
+    manual_resp = await client.put(
+        "/api/v1/profiles/me",
+        headers=auth_headers,
+        json={"leetcode": "https://leetcode.com/u/rahulkate"},
+    )
+    assert manual_resp.status_code == 200
+    assert manual_resp.json()["leetcode"] == "https://leetcode.com/u/rahulkate"
+    assert manual_resp.json()["full_name"] == "Rahul Kate"
+
+
+@pytest.mark.asyncio
+async def test_parse_resume_extracts_pdf_hyperlink_annotations_without_ai(client, auth_headers):
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text(
+        (50, 50),
+        "Jane Doe\njane@example.com | LinkedIn | GitHub | LeetCode\nEducation\nMIT B.S. Computer Science 2020 - 2024 GPA: 3.9/4.0\n",
+    )
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(140, 55, 190, 70), "uri": "https://www.linkedin.com/in/janedoe"})
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(200, 55, 250, 70), "uri": "https://github.com/janedoe"})
+    page.insert_link({"kind": fitz.LINK_URI, "from": fitz.Rect(260, 55, 320, 70), "uri": "https://leetcode.com/u/janedoe"})
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    resp = await client.post(
+        "/api/v1/profiles/parse-resume",
+        headers=auth_headers,
+        files={"file": ("linked_resume.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert resp.status_code == 200
+    parsed = resp.json()["parsed"]
+    assert parsed["linkedin"] == "https://www.linkedin.com/in/janedoe"
+    assert parsed["linkedin_username"] == "janedoe"
+    assert parsed["github"] == "https://github.com/janedoe"
+    assert parsed["github_username"] == "janedoe"
+    assert parsed["leetcode"] == "https://leetcode.com/u/janedoe"
+    assert len(parsed["education"]) == 1
+    assert parsed["education"][0]["gpa"] == "3.9/4.0"
