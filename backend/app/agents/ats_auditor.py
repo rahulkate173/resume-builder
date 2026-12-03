@@ -15,6 +15,11 @@ from app.core.config import get_settings
 from app.agents.llm import invoke_chat
 from app.models.agent import ATSAuditResult
 from app.agents.fallback import fallback_ats_audit
+from app.services.secrets_service import (
+    GeminiKeyBlockedError,
+    has_effective_gemini,
+    use_agent_name,
+)
 
 settings = get_settings()
 
@@ -47,7 +52,7 @@ async def audit_ats(
     job_description: str = "",
 ) -> ATSAuditResult:
     """ATS audit with LLM primary + deterministic fallback."""
-    if not settings.has_gemini or len(latex_source) < 100:
+    if not has_effective_gemini(settings) or len(latex_source) < 100:
         return fallback_ats_audit(latex_source=latex_source, job_description=job_description)
 
     try:
@@ -60,12 +65,13 @@ LaTeX Resume (first 3000 chars):
 
 Perform the ATS audit and return JSON only.
 """)
-        raw = await invoke_chat(
-            _SYSTEM,
-            user_msg,
-            temperature=0.0,
-            max_tokens=1024,
-        )
+        with use_agent_name("ats_auditor"):
+            raw = await invoke_chat(
+                _SYSTEM,
+                user_msg,
+                temperature=0.0,
+                max_tokens=1024,
+            )
         data = _parse_json(raw)
 
         return ATSAuditResult(
@@ -77,6 +83,8 @@ Perform the ATS audit and return JSON only.
             missing_keywords=data.get("missing_keywords", []),
             passed=bool(data.get("passed", False)),
         )
+    except GeminiKeyBlockedError:
+        raise
     except Exception:
         return fallback_ats_audit(latex_source=latex_source, job_description=job_description)
 

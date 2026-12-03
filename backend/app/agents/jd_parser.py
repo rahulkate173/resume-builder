@@ -15,6 +15,11 @@ from app.core.config import get_settings
 from app.agents.llm import invoke_chat
 from app.models.agent import JDAnalysis
 from app.agents.fallback import fallback_parse_jd
+from app.services.secrets_service import (
+    GeminiKeyBlockedError,
+    has_effective_gemini,
+    use_agent_name,
+)
 
 settings = get_settings()
 
@@ -43,18 +48,21 @@ async def parse_jd(
     resume_skills: list[str] | None = None,
 ) -> JDAnalysis:
     """Parse job description. If resume_skills provided, compute gap matrix."""
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         result = fallback_parse_jd(job_description)
     else:
         try:
-            raw = await invoke_chat(
-                _SYSTEM,
-                f"Job Description:\n{job_description[:2000]}",
-                temperature=0.1,
-                max_tokens=1024,
-            )
+            with use_agent_name("jd_parser"):
+                raw = await invoke_chat(
+                    _SYSTEM,
+                    f"Job Description:\n{job_description[:2000]}",
+                    temperature=0.1,
+                    max_tokens=1024,
+                )
             data = _parse_json(raw)
             result = JDAnalysis(**data)
+        except GeminiKeyBlockedError:
+            raise
         except Exception:
             result = fallback_parse_jd(job_description)
 

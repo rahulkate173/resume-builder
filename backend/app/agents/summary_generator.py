@@ -15,6 +15,11 @@ from app.core.config import get_settings
 from app.agents.llm import invoke_chat
 from app.models.agent import GeneratedSummary
 from app.agents.fallback import fallback_generate_summary
+from app.services.secrets_service import (
+    GeminiKeyBlockedError,
+    has_effective_gemini,
+    use_agent_name,
+)
 
 settings = get_settings()
 
@@ -51,7 +56,7 @@ async def generate_summary(
     """Generate executive summary. Falls back to template if no API key."""
     snap = profile_snapshot or {}
 
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         return fallback_generate_summary(
             job_role=job_role,
             seniority=seniority,
@@ -73,18 +78,21 @@ Candidate Snapshot:
 
 Generate the 3-sentence summary. Return JSON only.
 """)
-        raw = await invoke_chat(
-            _SYSTEM,
-            context,
-            temperature=0.5,
-            max_tokens=512,
-        )
+        with use_agent_name("summary_generator"):
+            raw = await invoke_chat(
+                _SYSTEM,
+                context,
+                temperature=0.5,
+                max_tokens=512,
+            )
         data = _parse_json(raw)
         return GeneratedSummary(
             summary=data.get("summary", ""),
             seniority=data.get("seniority", seniority),
             tailored_for=data.get("tailored_for", job_role),
         )
+    except GeminiKeyBlockedError:
+        raise
     except Exception:
         return fallback_generate_summary(
             job_role=job_role,

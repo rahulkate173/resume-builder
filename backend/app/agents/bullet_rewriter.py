@@ -15,6 +15,11 @@ from app.core.config import get_settings
 from app.agents.llm import invoke_chat
 from app.models.agent import RewrittenBullet
 from app.agents.fallback import fallback_rewrite_bullet
+from app.services.secrets_service import (
+    GeminiKeyBlockedError,
+    has_effective_gemini,
+    use_agent_name,
+)
 
 settings = get_settings()
 
@@ -49,7 +54,7 @@ async def rewrite_bullet(
     Rewrite a resume bullet using XYZ formula.
     Falls back to deterministic rewriter if API is unavailable.
     """
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         return fallback_rewrite_bullet(bullet=bullet, job_role=job_role)
 
     try:
@@ -63,12 +68,13 @@ Original bullet:
 
 Rewrite using the XYZ formula. Return JSON only.
 """)
-        raw = await invoke_chat(
-            _SYSTEM,
-            user_msg,
-            temperature=0.4,
-            max_tokens=256,
-        )
+        with use_agent_name("bullet_rewriter"):
+            raw = await invoke_chat(
+                _SYSTEM,
+                user_msg,
+                temperature=0.4,
+                max_tokens=256,
+            )
         data = _parse_json(raw)
         return RewrittenBullet(
             original=bullet,
@@ -77,6 +83,8 @@ Rewrite using the XYZ formula. Return JSON only.
             confidence=float(data.get("confidence", 0.8)),
             method=data.get("method", "XYZ"),
         )
+    except GeminiKeyBlockedError:
+        raise
     except Exception:
         return fallback_rewrite_bullet(bullet=bullet, job_role=job_role)
 

@@ -11,6 +11,7 @@ import Editor from '@/pages/Editor'
 import JDResumePage from '@/pages/JDResumePage'
 import UploadResumePage from '@/pages/UploadResumePage'
 import Profile from '@/pages/Profile'
+import Secrets from '@/pages/Secrets'
 import Navbar from '@/components/Navbar'
 
 export type BackendStatus = 'checking' | 'online' | 'offline'
@@ -93,6 +94,7 @@ function AppRoutes() {
         <Route path="/jd-resume"       element={<PrivateRoute><><Navbar /><JDResumePage /></></PrivateRoute>} />
         <Route path="/upload-resume"   element={<PrivateRoute><><Navbar /><UploadResumePage /></></PrivateRoute>} />
         <Route path="/profile"         element={<PrivateRoute><><Navbar /><Profile /></></PrivateRoute>} />
+        <Route path="/secrets"         element={<PrivateRoute><><Navbar /><Secrets /></></PrivateRoute>} />
 
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/" replace />} />

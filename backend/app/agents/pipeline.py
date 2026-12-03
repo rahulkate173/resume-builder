@@ -19,6 +19,12 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.services.pdf_service import compile_latex_to_pdf, validate_latex
 from app.services.latex_templates import get_template, get_template_names
+from app.services.secrets_service import (
+    GeminiKeyBlockedError,
+    has_effective_gemini,
+    use_agent_name,
+    use_user_gemini_context,
+)
 
 settings = get_settings()
 
@@ -76,7 +82,7 @@ async def _run_agent1(
     """Generate LaTeX resume through LangChain, or use the deterministic fallback."""
     import json
 
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         return _deterministic_fill(template_latex, profile, job_role, company)
 
     try:
@@ -101,13 +107,16 @@ Fill ALL {{PLACEHOLDER}} tokens:
 ## Output
 Return ONLY the complete, compilable LaTeX source code.
 """)
-        raw = await invoke_chat(
-            _GEN_SYSTEM,
-            user_msg,
-            temperature=0.3,
-            max_tokens=4096,
-        )
+        with use_agent_name("pipeline_generate"):
+            raw = await invoke_chat(
+                _GEN_SYSTEM,
+                user_msg,
+                temperature=0.3,
+                max_tokens=4096,
+            )
         return _strip_fences(raw)
+    except GeminiKeyBlockedError:
+        raise
     except Exception:
         return _deterministic_fill(template_latex, profile, job_role, company)
 
@@ -140,7 +149,7 @@ async def _run_agent2(
     """Verify LaTeX resume through LangChain, or use a structural check."""
     import json as _json
 
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         valid, issues = validate_latex(latex_source)
         return {
             "passed": valid,
@@ -170,12 +179,13 @@ async def _run_agent2(
 
 Evaluate and return JSON.
 """)
-        raw = await invoke_chat(
-            _VERIFY_SYSTEM,
-            user_msg,
-            temperature=0.0,
-            max_tokens=512,
-        )
+        with use_agent_name("pipeline_verify"):
+            raw = await invoke_chat(
+                _VERIFY_SYSTEM,
+                user_msg,
+                temperature=0.0,
+                max_tokens=512,
+            )
         import re as _re
         m = _re.search(r"\{.*\}", raw, _re.DOTALL)
         if m:
@@ -189,6 +199,8 @@ Evaluate and return JSON.
                 "jd_match_score": int(data.get("jd_match_score", 0)),
                 "experience_relevance_score": int(data.get("experience_relevance_score", 0)),
             }
+    except GeminiKeyBlockedError:
+        raise
     except Exception:
         pass
 
@@ -323,15 +335,17 @@ async def run_pipeline(
     template_key: str = "auto",
     resume_id: Optional[str] = None,
 ) -> PipelineResult:
-    state = await _pipeline_graph.ainvoke({
-        "job_role": job_role,
-        "company": company,
-        "job_description": job_description,
-        "profile": profile,
-        "user_id": user_id,
-        "requested_template_key": template_key,
-        "resume_id": resume_id,
-    })
+    async with use_user_gemini_context(user_id):
+        used_gemini = has_effective_gemini(settings)
+        state = await _pipeline_graph.ainvoke({
+            "job_role": job_role,
+            "company": company,
+            "job_description": job_description,
+            "profile": profile,
+            "user_id": user_id,
+            "requested_template_key": template_key,
+            "resume_id": resume_id,
+        })
     result = PipelineResult()
     result.template_key = state["template_key"]
     result.iterations = state["iterations"]
@@ -341,7 +355,7 @@ async def run_pipeline(
     result.pdf_bytes = state["pdf_bytes"]
     result.pdf_error = state["pdf_error"]
     result.success = True
-    result.fallback_used = not settings.has_gemini
+    result.fallback_used = not used_gemini
     return result
 
 

@@ -67,6 +67,11 @@ async def _ensure_indexes() -> None:
     # agent_runs
     await db.agent_runs.create_index("user_id")
     await db.agent_runs.create_index([("user_id", 1), ("created_at", -1)])
+    # user_secrets
+    await db.user_secrets.create_index("user_id", unique=True)
+    # gemini_usage_events
+    await db.gemini_usage_events.create_index("user_id")
+    await db.gemini_usage_events.create_index([("user_id", 1), ("created_at", -1)])
 
 
 async def ping() -> bool:

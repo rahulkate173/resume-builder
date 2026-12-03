@@ -1,0 +1,90 @@
+"""
+backend/app/routers/secrets.py
+Per-user Gemini API key management and token/block observability endpoints.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from app.core.security import get_current_user
+from app.models.secret import (
+    GeminiSecretPatchRequest,
+    GeminiSecretStatusResponse,
+    GeminiSecretUpsertRequest,
+    ObservabilityResponse,
+)
+from app.services.secrets_service import (
+    delete_gemini_secret,
+    get_gemini_observability,
+    get_gemini_secret_status,
+    patch_gemini_secret,
+    reactivate_gemini_secret,
+    upsert_gemini_secret,
+)
+
+router = APIRouter(prefix="/api/v1/secrets", tags=["secrets"])
+
+
+@router.get("/gemini", response_model=GeminiSecretStatusResponse)
+async def read_gemini_secret(current_user: dict = Depends(get_current_user)):
+    """Return masked status and usage metrics for the current user's Gemini API key."""
+    return await get_gemini_secret_status(current_user["sub"])
+
+
+@router.put("/gemini", response_model=GeminiSecretStatusResponse)
+async def save_gemini_secret(
+    body: GeminiSecretUpsertRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Save or replace the user's Gemini API key and reset any active block state."""
+    return await upsert_gemini_secret(current_user["sub"], body)
+
+
+@router.patch("/gemini", response_model=GeminiSecretStatusResponse)
+async def update_gemini_secret(
+    body: GeminiSecretPatchRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Partially update the user's Gemini secret (replace key, edit label, or adjust quota limit)."""
+    updated = await patch_gemini_secret(current_user["sub"], body)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Gemini API key configured yet. Add an API key first.",
+        )
+    return updated
+
+
+@router.post("/gemini/reactivate", response_model=GeminiSecretStatusResponse)
+async def reactivate_gemini_key(current_user: dict = Depends(get_current_user)):
+    """Clear a temporary block state so the existing Gemini API key can be tried again."""
+    updated = await reactivate_gemini_secret(current_user["sub"])
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Gemini API key configured.",
+        )
+    return updated
+
+
+@router.delete("/gemini", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_gemini_secret(current_user: dict = Depends(get_current_user)):
+    """Delete the user's stored Gemini API key."""
+    await delete_gemini_secret(current_user["sub"])
+
+
+@router.get("/observability", response_model=ObservabilityResponse)
+async def read_gemini_observability(
+    scope: Literal["all", "current"] = Query(default="all"),
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: dict = Depends(get_current_user),
+):
+    """Return token consumption, block events, agent breakdown, and key rotation history."""
+    return await get_gemini_observability(
+        current_user["sub"],
+        scope=scope,
+        limit=limit,
+    )
