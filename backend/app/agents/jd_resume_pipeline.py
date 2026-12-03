@@ -32,6 +32,12 @@ from app.agents.llm import invoke_chat
 from app.core.config import get_settings
 from app.services.pdf_service import compile_latex_to_pdf
 from app.services.latex_templates import get_template
+from app.services.secrets_service import (
+    GeminiKeyBlockedError,
+    has_effective_gemini,
+    use_agent_name,
+    use_user_gemini_context,
+)
 
 settings = get_settings()
 
@@ -157,7 +163,7 @@ Return ONLY the summary paragraph — no bullet points, no headers.
 
 async def _summary_agent(company_info: str, company: str, job_role: str, job_description: str) -> str:
     """Summarise company + JD into a focused paragraph for downstream agents."""
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         # Fallback: just truncate JD
         return f"Role: {job_role}. {job_description[:500]}"
 
@@ -176,13 +182,16 @@ async def _summary_agent(company_info: str, company: str, job_role: str, job_des
 
 Produce the concise summary now.
 """)
-        response = await invoke_chat(
-            _SUMMARY_SYSTEM,
-            user_msg,
-            temperature=0.3,
-            max_tokens=512,
-        )
+        with use_agent_name("jd_summary"):
+            response = await invoke_chat(
+                _SUMMARY_SYSTEM,
+                user_msg,
+                temperature=0.3,
+                max_tokens=512,
+            )
         return response or f"Role: {job_role}. {job_description[:500]}"
+    except GeminiKeyBlockedError:
+        raise
     except Exception:
         return f"Role: {job_role}. {job_description[:500]}"
 
@@ -321,7 +330,7 @@ async def _resume_generate_agent(
 ) -> str:
     """Tailor source bullets, then render them through the selected fixed template."""
     profile = _profile_with_github_projects(profile, github_repos)
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         return _deterministic_fill(template_latex, profile, job_role, company)
 
     profile_json = json.dumps(profile, indent=2, default=str)
@@ -343,12 +352,13 @@ async def _resume_generate_agent(
 
 Rewrite only the existing experience and project bullets. Return the required JSON.
 """)
-    raw = await invoke_chat(
-        _GEN_SYSTEM,
-        user_msg,
-        temperature=0.3,
-        max_tokens=2048,
-    )
+    with use_agent_name("jd_generate"):
+        raw = await invoke_chat(
+            _GEN_SYSTEM,
+            user_msg,
+            temperature=0.3,
+            max_tokens=2048,
+        )
     try:
         generated = json.loads(_strip_fences(raw))
     except json.JSONDecodeError as exc:
@@ -438,7 +448,7 @@ score >= 75 → passed=true. Focus on: keyword match, project relevance, formatt
 
 async def _review_agent(summary: str, latex_source: str) -> dict:
     """Score the generated resume against the summary. Falls back to structural check."""
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         from app.services.pdf_service import validate_latex
         valid, issues = validate_latex(latex_source)
         return {
@@ -461,12 +471,13 @@ async def _review_agent(summary: str, latex_source: str) -> dict:
 
 Evaluate and return JSON.
 """)
-        raw = await invoke_chat(
-            _REVIEW_SYSTEM,
-            user_msg,
-            temperature=0.0,
-            max_tokens=512,
-        )
+        with use_agent_name("jd_review"):
+            raw = await invoke_chat(
+                _REVIEW_SYSTEM,
+                user_msg,
+                temperature=0.0,
+                max_tokens=512,
+            )
         m = re.search(r"\{.*\}", raw, re.DOTALL)
         if m:
             data = json.loads(m.group())
@@ -478,6 +489,8 @@ Evaluate and return JSON.
                 "issues":   list(data.get("issues", [])),
                 "mode":     "gemini",
             }
+    except GeminiKeyBlockedError:
+        raise
     except Exception as exc:
         return {
             "score": 75,
@@ -1007,16 +1020,17 @@ async def run_jd_pipeline(
     template_key: str = "executive",
 ) -> JDPipelineResult:
     """Run the JD resume generation LangGraph and return its result."""
-    state = await _jd_pipeline_graph.ainvoke(
-        _initial_jd_state(
-            job_role,
-            company,
-            job_description,
-            profile,
-            user_id,
-            template_key,
+    async with use_user_gemini_context(user_id):
+        state = await _jd_pipeline_graph.ainvoke(
+            _initial_jd_state(
+                job_role,
+                company,
+                job_description,
+                profile,
+                user_id,
+                template_key,
+            )
         )
-    )
     return _jd_result_from_state(state)
 
 
@@ -1038,147 +1052,149 @@ async def run_jd_pipeline_stream(
         template_key,
     )
 
-    async for update in _jd_pipeline_graph.astream(state, stream_mode="updates"):
-        for node, values in update.items():
-            if node == "generate":
-                attempt = state.get("iterations", 0) + 1
-                yield JDPipelineStep(
-                    "generate",
-                    (
-                        f"⚠️ AI generation skipped; using the template fallback (attempt {attempt}/{MAX_GEN_ITER})."
-                        if not settings.has_gemini
-                        else f"🤖 Generating resume (attempt {attempt}/{MAX_GEN_ITER})…"
-                    ),
-                    50 + (attempt - 1) * 10,
-                    status="completed" if settings.has_gemini else "skipped",
-                ).to_dict()
-            elif node == "review":
-                review = values["review"]
-                score = review.get("score", 0)
-                pct = 55 + (state.get("iterations", 0)) * 10
-                review_mode = review.get("mode", "unavailable")
-                if review_mode == "gemini":
-                    review_status = "completed"
-                    message = (
-                        f"✅ Gemini review passed (score: {score}/100)"
-                        if review.get("passed")
-                        else f"⚠️ Gemini review score {score}/100; revising resume…"
-                    )
-                elif review_mode == "structural":
-                    review_status = "skipped"
-                    message = f"⚠️ Gemini review skipped; structural check scored {score}/100."
-                else:
-                    review_status = "failed"
-                    message = "⚠️ Gemini review unavailable; structural fallback used."
-                if review.get("passed"):
+    async with use_user_gemini_context(user_id):
+        gemini_active = has_effective_gemini(settings)
+        async for update in _jd_pipeline_graph.astream(state, stream_mode="updates"):
+            for node, values in update.items():
+                if node == "generate":
+                    attempt = state.get("iterations", 0) + 1
                     yield JDPipelineStep(
-                        "review",
-                        message,
-                        pct + 2,
-                        {"score": score, "mode": review_mode},
-                        status=review_status,
+                        "generate",
+                        (
+                            f"⚠️ AI generation skipped; using the template fallback (attempt {attempt}/{MAX_GEN_ITER})."
+                            if not gemini_active
+                            else f"🤖 Generating resume (attempt {attempt}/{MAX_GEN_ITER})…"
+                        ),
+                        50 + (attempt - 1) * 10,
+                        status="completed" if gemini_active else "skipped",
                     ).to_dict()
-                else:
+                elif node == "review":
+                    review = values["review"]
+                    score = review.get("score", 0)
+                    pct = 55 + (state.get("iterations", 0)) * 10
+                    review_mode = review.get("mode", "unavailable")
+                    if review_mode == "gemini":
+                        review_status = "completed"
+                        message = (
+                            f"✅ Gemini review passed (score: {score}/100)"
+                            if review.get("passed")
+                            else f"⚠️ Gemini review score {score}/100; revising resume…"
+                        )
+                    elif review_mode == "structural":
+                        review_status = "skipped"
+                        message = f"⚠️ Gemini review skipped; structural check scored {score}/100."
+                    else:
+                        review_status = "failed"
+                        message = "⚠️ Gemini review unavailable; structural fallback used."
+                    if review.get("passed"):
+                        yield JDPipelineStep(
+                            "review",
+                            message,
+                            pct + 2,
+                            {"score": score, "mode": review_mode},
+                            status=review_status,
+                        ).to_dict()
+                    else:
+                        yield JDPipelineStep(
+                            "review",
+                            message,
+                            pct + 2,
+                            {
+                                "score": score,
+                                "mode": review_mode,
+                                "feedback": review.get("feedback", ""),
+                            },
+                            status=review_status,
+                        ).to_dict()
+                elif node == "web_search":
                     yield JDPipelineStep(
-                        "review",
-                        message,
-                        pct + 2,
-                        {
-                            "score": score,
-                            "mode": review_mode,
-                            "feedback": review.get("feedback", ""),
-                        },
-                        status=review_status,
+                        "web_search",
+                        (
+                            f"⚠️ Web search skipped; using the job description for {company}."
+                            if not settings.has_tavily
+                            else f"🔍 Searching the web for {company}…"
+                        ),
+                        5,
+                        status="completed" if settings.has_tavily else "skipped",
                     ).to_dict()
-            elif node == "web_search":
-                yield JDPipelineStep(
-                    "web_search",
-                    (
-                        f"⚠️ Web search skipped; using the job description for {company}."
-                        if not settings.has_tavily
-                        else f"🔍 Searching the web for {company}…"
-                    ),
-                    5,
-                    status="completed" if settings.has_tavily else "skipped",
-                ).to_dict()
-            elif node == "summary":
-                yield JDPipelineStep(
-                    "summary",
-                    (
-                        "⚠️ AI summary skipped; using a concise job-description fallback."
-                        if not settings.has_gemini
-                        else "📝 Summarising company intel & JD…"
-                    ),
-                    20,
-                    status="completed" if settings.has_gemini else "skipped",
-                ).to_dict()
-            elif node == "profile":
-                yield JDPipelineStep(
-                    "profile",
-                    "👤 Extracting profile details…",
-                    30,
-                    status="completed",
-                ).to_dict()
-            elif node == "github":
-                repos = values["github_repos"]
-                fetch_status = values["github_fetch_status"]
-                fetched_count = values["github_fetch_count"]
-                if fetch_status == "skipped":
-                    github_message = values["github_fetch_error"]
-                    github_status = "skipped"
-                elif fetch_status == "failed":
-                    github_message = values["github_fetch_error"]
-                    github_status = "failed"
-                elif fetched_count == 0:
-                    github_message = "GitHub fetch succeeded; no public repositories were found."
-                    github_status = "completed"
-                elif not repos:
-                    github_message = (
-                        f"Fetched {fetched_count} repositories; the profile already has "
-                        "the available project slots."
-                    )
-                    github_status = "completed"
-                else:
-                    github_message = (
-                        f"Fetched {fetched_count} repositories and selected {len(repos)} "
-                        "for the resume."
-                    )
-                    github_status = "completed"
-                yield JDPipelineStep(
-                    "github",
-                    github_message,
-                    45,
-                    {
-                        "status": fetch_status,
-                        "fetched": fetched_count,
-                        "included": len(repos),
-                        "repos": [repo["name"] for repo in repos],
-                    },
-                    status=github_status,
-                ).to_dict()
-            elif node == "compile_pdf":
-                if values["pdf_success"]:
+                elif node == "summary":
                     yield JDPipelineStep(
-                        "pdf",
-                        "✅ PDF compiled successfully!",
-                        95,
+                        "summary",
+                        (
+                            "⚠️ AI summary skipped; using a concise job-description fallback."
+                            if not gemini_active
+                            else "📝 Summarising company intel & JD…"
+                        ),
+                        20,
+                        status="completed" if gemini_active else "skipped",
+                    ).to_dict()
+                elif node == "profile":
+                    yield JDPipelineStep(
+                        "profile",
+                        "👤 Extracting profile details…",
+                        30,
                         status="completed",
                     ).to_dict()
-                else:
+                elif node == "github":
+                    repos = values["github_repos"]
+                    fetch_status = values["github_fetch_status"]
+                    fetched_count = values["github_fetch_count"]
+                    if fetch_status == "skipped":
+                        github_message = values["github_fetch_error"]
+                        github_status = "skipped"
+                    elif fetch_status == "failed":
+                        github_message = values["github_fetch_error"]
+                        github_status = "failed"
+                    elif fetched_count == 0:
+                        github_message = "GitHub fetch succeeded; no public repositories were found."
+                        github_status = "completed"
+                    elif not repos:
+                        github_message = (
+                            f"Fetched {fetched_count} repositories; the profile already has "
+                            "the available project slots."
+                        )
+                        github_status = "completed"
+                    else:
+                        github_message = (
+                            f"Fetched {fetched_count} repositories and selected {len(repos)} "
+                            "for the resume."
+                        )
+                        github_status = "completed"
                     yield JDPipelineStep(
-                        "pdf",
-                        f"⚠️ PDF compile issue: {values['pdf_error'][:100]}",
-                        95,
-                        status="failed",
+                        "github",
+                        github_message,
+                        45,
+                        {
+                            "status": fetch_status,
+                            "fetched": fetched_count,
+                            "included": len(repos),
+                            "repos": [repo["name"] for repo in repos],
+                        },
+                        status=github_status,
                     ).to_dict()
-            elif node == "persist":
-                yield JDPipelineStep(
-                    "save",
-                    "💾 Saving to your dashboard…",
-                    98,
-                    status="completed",
-                ).to_dict()
-            state.update(values)
+                elif node == "compile_pdf":
+                    if values["pdf_success"]:
+                        yield JDPipelineStep(
+                            "pdf",
+                            "✅ PDF compiled successfully!",
+                            95,
+                            status="completed",
+                        ).to_dict()
+                    else:
+                        yield JDPipelineStep(
+                            "pdf",
+                            f"⚠️ PDF compile issue: {values['pdf_error'][:100]}",
+                            95,
+                            status="failed",
+                        ).to_dict()
+                elif node == "persist":
+                    yield JDPipelineStep(
+                        "save",
+                        "💾 Saving to your dashboard…",
+                        98,
+                        status="completed",
+                    ).to_dict()
+                state.update(values)
 
     result = _jd_result_from_state(state)
     yield {

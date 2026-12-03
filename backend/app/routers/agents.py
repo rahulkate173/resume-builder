@@ -1,16 +1,15 @@
 """
 backend/app/routers/agents.py
-Agentic AI endpoints with streaming step feedback.
+Agentic AI endpoints with per-user Gemini key resolution.
 """
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Optional
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -23,7 +22,6 @@ from app.models.agent import (
     GenerateSummaryRequest,
     GeneratedSummary,
     JDAnalysis,
-    ParseJDRequest,
     RewriteBulletRequest,
     RewrittenBullet,
     TailorToJDRequest,
@@ -32,6 +30,11 @@ from app.agents.bullet_rewriter import rewrite_bullet
 from app.agents.ats_auditor import audit_ats
 from app.agents.jd_parser import parse_jd
 from app.agents.summary_generator import generate_summary
+from app.services.secrets_service import (
+    has_effective_gemini,
+    resolve_user_gemini_context,
+    use_user_gemini_context,
+)
 
 settings = get_settings()
 router = APIRouter(prefix="/api/v1/agents", tags=["agents"])
@@ -43,7 +46,7 @@ def _make_run(agent: str) -> AgentRunResult:
         agent=agent,
         status=AgentStatus.RUNNING,
         started_at=datetime.utcnow(),
-        fallback_used=not settings.ai_available,
+        fallback_used=not has_effective_gemini(settings),
     )
 
 
@@ -54,22 +57,23 @@ async def rewrite_bullet_endpoint(
     body: RewriteBulletRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    run = _make_run("bullet_rewriter")
-    try:
-        result: RewrittenBullet = await rewrite_bullet(
-            bullet=body.bullet,
-            job_role=body.job_role,
-            job_description=body.job_description,
-            context=body.context,
-        )
-        run.status = AgentStatus.DONE
-        run.result = result.model_dump()
-        run.fallback_used = not settings.has_gemini
-    except Exception as e:
-        run.status = AgentStatus.FAILED
-        run.error = str(e)
-    finally:
-        run.completed_at = datetime.utcnow()
+    async with use_user_gemini_context(current_user["sub"]):
+        run = _make_run("bullet_rewriter")
+        try:
+            result: RewrittenBullet = await rewrite_bullet(
+                bullet=body.bullet,
+                job_role=body.job_role,
+                job_description=body.job_description,
+                context=body.context,
+            )
+            run.status = AgentStatus.DONE
+            run.result = result.model_dump()
+            run.fallback_used = not has_effective_gemini(settings)
+        except Exception as e:
+            run.status = AgentStatus.FAILED
+            run.error = str(e)
+        finally:
+            run.completed_at = datetime.utcnow()
 
     return run
 
@@ -81,34 +85,35 @@ async def ats_audit_endpoint(
     body: ATSAuditRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    run = _make_run("ats_auditor")
+    async with use_user_gemini_context(current_user["sub"]):
+        run = _make_run("ats_auditor")
 
-    # Load LaTeX from resume_id if provided
-    latex_source = body.latex_source or ""
-    if body.resume_id and not latex_source:
-        db = get_db()
+        # Load LaTeX from resume_id if provided
+        latex_source = body.latex_source or ""
+        if body.resume_id and not latex_source:
+            db = get_db()
+            try:
+                doc = await db.resumes.find_one(
+                    {"_id": ObjectId(body.resume_id), "user_id": current_user["sub"]},
+                    {"latex_output": 1},
+                )
+                latex_source = doc.get("latex_output", "") if doc else ""
+            except Exception:
+                pass
+
         try:
-            doc = await db.resumes.find_one(
-                {"_id": ObjectId(body.resume_id), "user_id": current_user["sub"]},
-                {"latex_output": 1},
+            result: ATSAuditResult = await audit_ats(
+                latex_source=latex_source,
+                job_description=body.job_description,
             )
-            latex_source = doc.get("latex_output", "") if doc else ""
-        except Exception:
-            pass
-
-    try:
-        result: ATSAuditResult = await audit_ats(
-            latex_source=latex_source,
-            job_description=body.job_description,
-        )
-        run.status = AgentStatus.DONE
-        run.result = result.model_dump()
-        run.fallback_used = not settings.has_gemini
-    except Exception as e:
-        run.status = AgentStatus.FAILED
-        run.error = str(e)
-    finally:
-        run.completed_at = datetime.utcnow()
+            run.status = AgentStatus.DONE
+            run.result = result.model_dump()
+            run.fallback_used = not has_effective_gemini(settings)
+        except Exception as e:
+            run.status = AgentStatus.FAILED
+            run.error = str(e)
+        finally:
+            run.completed_at = datetime.utcnow()
 
     return run
 
@@ -120,33 +125,34 @@ async def tailor_to_jd_endpoint(
     body: TailorToJDRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    run = _make_run("jd_parser")
     db = get_db()
 
     # Load resume + profile
     try:
-        resume = await db.resumes.find_one(
+        _ = await db.resumes.find_one(
             {"_id": ObjectId(body.resume_id), "user_id": current_user["sub"]}
         )
     except Exception:
-        resume = None
+        pass
 
     profile = await db.profiles.find_one({"user_id": current_user["sub"]}) or {}
     profile.pop("_id", None)
 
-    try:
-        result: JDAnalysis = await parse_jd(
-            job_description=body.job_description,
-            resume_skills=profile.get("skills", []) + profile.get("languages", []),
-        )
-        run.status = AgentStatus.DONE
-        run.result = result.model_dump()
-        run.fallback_used = not settings.has_gemini
-    except Exception as e:
-        run.status = AgentStatus.FAILED
-        run.error = str(e)
-    finally:
-        run.completed_at = datetime.utcnow()
+    async with use_user_gemini_context(current_user["sub"]):
+        run = _make_run("jd_parser")
+        try:
+            result: JDAnalysis = await parse_jd(
+                job_description=body.job_description,
+                resume_skills=profile.get("skills", []) + profile.get("languages", []),
+            )
+            run.status = AgentStatus.DONE
+            run.result = result.model_dump()
+            run.fallback_used = not has_effective_gemini(settings)
+        except Exception as e:
+            run.status = AgentStatus.FAILED
+            run.error = str(e)
+        finally:
+            run.completed_at = datetime.utcnow()
 
     return run
 
@@ -158,7 +164,6 @@ async def generate_summary_endpoint(
     body: GenerateSummaryRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    run = _make_run("summary_generator")
     db = get_db()
 
     # Load profile snapshot if not provided
@@ -168,21 +173,23 @@ async def generate_summary_endpoint(
         profile.pop("_id", None)
         snap = profile
 
-    try:
-        result: GeneratedSummary = await generate_summary(
-            job_role=body.job_role,
-            job_description=body.job_description,
-            seniority=body.seniority,
-            profile_snapshot=snap,
-        )
-        run.status = AgentStatus.DONE
-        run.result = result.model_dump()
-        run.fallback_used = not settings.has_gemini
-    except Exception as e:
-        run.status = AgentStatus.FAILED
-        run.error = str(e)
-    finally:
-        run.completed_at = datetime.utcnow()
+    async with use_user_gemini_context(current_user["sub"]):
+        run = _make_run("summary_generator")
+        try:
+            result: GeneratedSummary = await generate_summary(
+                job_role=body.job_role,
+                job_description=body.job_description,
+                seniority=body.seniority,
+                profile_snapshot=snap,
+            )
+            run.status = AgentStatus.DONE
+            run.result = result.model_dump()
+            run.fallback_used = not has_effective_gemini(settings)
+        except Exception as e:
+            run.status = AgentStatus.FAILED
+            run.error = str(e)
+        finally:
+            run.completed_at = datetime.utcnow()
 
     return run
 
@@ -191,17 +198,25 @@ async def generate_summary_endpoint(
 
 @router.get("/models")
 async def get_model_status(current_user: dict = Depends(get_current_user)):
-    """Return current AI model configuration and availability."""
+    """Return current AI model configuration and availability for this user."""
+    ctx = await resolve_user_gemini_context(current_user["sub"])
+    available = bool(ctx.api_key) and not ctx.is_blocked
     return {
         "agent1": {
             "model": settings.gemini_model,
             "provider": "Gemini via LangChain",
-            "available": settings.has_gemini,
+            "available": available,
+            "source": ctx.source,
+            "blocked": ctx.is_blocked,
+            "masked_key": ctx.masked_key,
         },
         "agent2": {
             "model": settings.gemini_model,
             "provider": "Gemini via LangChain",
-            "available": settings.has_gemini,
+            "available": available,
+            "source": ctx.source,
+            "blocked": ctx.is_blocked,
+            "masked_key": ctx.masked_key,
         },
         "fallback": {
             "mode": "deterministic",

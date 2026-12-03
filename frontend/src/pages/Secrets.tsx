@@ -1,0 +1,382 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Pencil,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react'
+import toast from 'react-hot-toast'
+import {
+  secretsApi,
+  type GeminiSecretStatus,
+  type ObservabilityData,
+} from '@/api/client'
+import ObservabilityCharts from '@/components/secrets/ObservabilityCharts'
+
+export default function Secrets() {
+  const [secret, setSecret] = useState<GeminiSecretStatus | null>(null)
+  const [observability, setObservability] = useState<ObservabilityData | null>(null)
+  const [scope, setScope] = useState<'all' | 'current'>('all')
+  const [loading, setLoading] = useState(true)
+  const [obsLoading, setObsLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [editing, setEditing] = useState(false)
+
+  const [apiKeyInput, setApiKeyInput] = useState('')
+  const [labelInput, setLabelInput] = useState('Primary Gemini Key')
+  const [limitInput, setLimitInput] = useState('250000')
+  const [showKey, setShowKey] = useState(false)
+
+  const loadData = useCallback(async (selectedScope = scope) => {
+    setObsLoading(true)
+    try {
+      const [secretRes, obsRes] = await Promise.all([
+        secretsApi.getGemini(),
+        secretsApi.getObservability(selectedScope),
+      ])
+      setSecret(secretRes.data)
+      setObservability(obsRes.data)
+      if (secretRes.data.has_key) {
+        setLabelInput(secretRes.data.label || 'Primary Gemini Key')
+        setLimitInput(String(secretRes.data.free_tier_token_limit || 250000))
+      } else {
+        setEditing(true)
+      }
+    } catch {
+      toast.error('Failed to load Secrets & Observability.')
+    } finally {
+      setLoading(false)
+      setObsLoading(false)
+    }
+  }, [scope])
+
+  useEffect(() => {
+    void loadData(scope)
+  }, [scope])
+
+  const handleSaveKey = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmedKey = apiKeyInput.trim()
+    const parsedLimit = Math.max(100, Number.parseInt(limitInput, 10) || 250000)
+
+    if (!secret?.has_key && trimmedKey.length < 10) {
+      toast.error('Enter a valid Gemini API key (at least 10 characters).')
+      return
+    }
+    if (trimmedKey && trimmedKey.length < 10) {
+      toast.error('New Gemini API key must be at least 10 characters.')
+      return
+    }
+
+    setSaving(true)
+    try {
+      let resp
+      if (trimmedKey) {
+        resp = await secretsApi.saveGemini({
+          api_key: trimmedKey,
+          label: labelInput.trim() || 'Primary Gemini Key',
+          free_tier_token_limit: parsedLimit,
+        })
+        toast.success(
+          secret?.has_key
+            ? 'New Gemini API key saved! Ready to run again.'
+            : 'Gemini API key saved and active for all AI models.'
+        )
+      } else {
+        resp = await secretsApi.updateGemini({
+          label: labelInput.trim() || 'Primary Gemini Key',
+          free_tier_token_limit: parsedLimit,
+        })
+        toast.success('Key settings updated.')
+      }
+      setSecret(resp.data)
+      setApiKeyInput('')
+      setShowKey(false)
+      setEditing(false)
+      await loadData(scope)
+    } catch (error: unknown) {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Could not save Gemini API key.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleReactivate = async () => {
+    setSaving(true)
+    try {
+      const { data } = await secretsApi.reactivateGemini()
+      setSecret(data)
+      toast.success('Key marked active again.')
+      await loadData(scope)
+    } catch {
+      toast.error('Failed to reactivate key.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!confirm('Remove your saved Gemini API key?')) return
+    setSaving(true)
+    try {
+      await secretsApi.deleteGemini()
+      setApiKeyInput('')
+      setEditing(true)
+      toast.success('Gemini API key removed.')
+      await loadData(scope)
+    } catch {
+      toast.error('Failed to remove Gemini API key.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="app-page flex items-center justify-center">
+        <Loader2 className="w-7 h-7 animate-spin text-zinc-500" />
+      </div>
+    )
+  }
+
+  const isBlocked = secret?.status === 'blocked'
+
+  return (
+    <main className="app-page px-4 py-8">
+      <div className="max-w-5xl mx-auto">
+        <Link to="/dashboard" className="btn-ghost text-xs mb-6 inline-flex">
+          <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
+        </Link>
+
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <span className="dashboard-kicker">MODEL CREDENTIALS</span>
+            <h1 className="text-2xl font-bold text-white mt-1">Secrets</h1>
+            <p className="text-sm text-zinc-500 mt-1">
+              Add your personal Gemini API key to power all AI agents. When one free-tier key runs out or gets blocked, edit it with a new key and start again.
+            </p>
+          </div>
+          {secret?.model && (
+            <span className="badge bg-white/5 text-zinc-300 border border-[#27272A] px-3 py-1">
+              Model: {secret.model}
+            </span>
+          )}
+        </div>
+
+        {/* Blocked / Free Tier Over Alert */}
+        {isBlocked && (
+          <div className="card p-4 mb-5 border-red-500/40 bg-red-500/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Current Gemini API key is blocked / free-tier quota over
+                </h2>
+                <p className="text-xs text-red-300 mt-0.5">
+                  {secret?.block_reason || 'Quota exhausted or API key rejected.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="btn-primary text-xs py-2 px-3"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Replace API Key
+              </button>
+              <button
+                type="button"
+                onClick={handleReactivate}
+                disabled={saving}
+                className="btn-secondary text-xs py-2 px-3"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Retry Existing Key
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* API Key Management Card */}
+        <section className="card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-white/5 border border-[#27272A] flex items-center justify-center">
+                <KeyRound className="w-4 h-4 text-white" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-white">Gemini API Key</h2>
+                <p className="text-xs text-zinc-500">
+                  Stored encrypted per account and used by Bullet Rewriter, ATS Auditor, Resume Parser, and JD Pipeline.
+                </p>
+              </div>
+            </div>
+
+            {secret?.has_key && !editing && (
+              <div className="flex items-center gap-2">
+                <button
+                  id="edit-gemini-key-btn"
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="btn-secondary text-xs py-2 px-3"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Edit / Replace Key
+                </button>
+                <button
+                  id="delete-gemini-key-btn"
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={saving}
+                  className="btn-ghost text-xs py-2 px-3 text-red-400 hover:text-red-300"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Remove
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Saved Key Summary */}
+          {secret?.has_key && !editing && (
+            <div className="p-4 rounded-xl border border-[#27272A] bg-[#09090B] flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-white">{secret.label}</span>
+                  {secret.status === 'active' ? (
+                    <span className="badge badge-score-high">
+                      <CheckCircle2 className="w-3 h-3" /> Active
+                    </span>
+                  ) : (
+                    <span className="badge badge-score-low">Blocked / Over</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-zinc-400">
+                  <span>Key: {secret.masked_key}</span>
+                  <span>ID: {secret.key_fingerprint}</span>
+                  <span>Free limit: {secret.free_tier_token_limit.toLocaleString()} tokens</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-emerald-400">
+                <ShieldCheck className="w-4 h-4" />
+                <span>Encrypted at rest</span>
+              </div>
+            </div>
+          )}
+
+          {/* Add / Edit Key Form */}
+          {(!secret?.has_key || editing) && (
+            <form onSubmit={handleSaveKey} className="space-y-4 pt-2 border-t border-[#27272A]">
+              <div>
+                <label htmlFor="gemini-api-key-input" className="label">
+                  {secret?.has_key ? 'New Gemini API Key (leave blank to keep existing key)' : 'Gemini API Key'}
+                </label>
+                <div className="relative">
+                  <input
+                    id="gemini-api-key-input"
+                    type={showKey ? 'text' : 'password'}
+                    className="input pr-10 font-mono"
+                    placeholder={secret?.has_key ? `Current: ${secret.masked_key} — paste new key to rotate` : 'AIzaSy...'}
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    autoComplete="off"
+                    required={!secret?.has_key}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKey((s) => !s)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white p-1"
+                    aria-label={showKey ? 'Hide API key' : 'Show API key'}
+                  >
+                    {showKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="gemini-key-label-input" className="label">Key Label</label>
+                  <input
+                    id="gemini-key-label-input"
+                    type="text"
+                    className="input"
+                    placeholder="e.g. Free Tier Key #1"
+                    value={labelInput}
+                    onChange={(e) => setLabelInput(e.target.value)}
+                    maxLength={60}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="gemini-token-limit-input" className="label">
+                    Free-Tier Token Budget (chart threshold)
+                  </label>
+                  <input
+                    id="gemini-token-limit-input"
+                    type="number"
+                    className="input font-mono"
+                    min={100}
+                    max={100000000}
+                    step={1000}
+                    value={limitInput}
+                    onChange={(e) => setLimitInput(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  id="save-gemini-key-btn"
+                  type="submit"
+                  disabled={saving}
+                  className="btn-primary text-xs"
+                >
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  {secret?.has_key ? 'Save Changes & Start Again' : 'Save Gemini API Key'}
+                </button>
+                {secret?.has_key && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditing(false)
+                      setApiKeyInput('')
+                      setShowKey(false)
+                    }}
+                    className="btn-ghost text-xs"
+                  >
+                    Cancel
+                  </button>
+                )}
+                {!secret?.has_key && secret?.server_fallback_available && (
+                  <span className="text-xs text-zinc-500 ml-2">
+                    Server fallback key is present, or add your own key above to override it.
+                  </span>
+                )}
+              </div>
+            </form>
+          )}
+        </section>
+
+        {/* Observability Charts */}
+        <ObservabilityCharts
+          data={observability}
+          scope={scope}
+          onScopeChange={setScope}
+          onRefresh={() => void loadData(scope)}
+          loading={obsLoading}
+        />
+      </div>
+    </main>
+  )
+}

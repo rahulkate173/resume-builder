@@ -19,6 +19,12 @@ from app.core.security import get_current_user
 from app.models.profile import ProfileUpdateRequest, UserProfile
 from app.core.config import get_settings
 from app.agents.llm import invoke_chat
+from app.services.secrets_service import (
+    GeminiKeyBlockedError,
+    has_effective_gemini,
+    use_agent_name,
+    use_user_gemini_context,
+)
 
 router   = APIRouter(prefix="/api/v1/profiles", tags=["profiles"])
 settings = get_settings()
@@ -197,7 +203,8 @@ async def parse_resume_upload(
     text = text[:8000]
 
     # ── Parse with Gemini via LangChain ────────────────────────────────────────
-    parsed = await _gemini_parse(text)
+    async with use_user_gemini_context(current_user["sub"]):
+        parsed = await _gemini_parse(text)
 
     return {
         "parsed": parsed,
@@ -227,19 +234,20 @@ async def _gemini_parse(text: str) -> dict:
     """Send resume text to Gemini through LangChain and return profile data."""
     import json, re
 
-    if not settings.has_gemini:
+    if not has_effective_gemini(settings):
         raise HTTPException(
             status_code=503,
-            detail="Gemini API key not configured. Set GEMINI_API_KEY in .env",
+            detail="Gemini API key not configured. Add your key in Secrets or set GEMINI_API_KEY in .env.",
         )
 
     try:
-        raw = await invoke_chat(
-            _PARSE_SYSTEM,
-            f"Parse this resume:\n\n{text}",
-            temperature=0.1,
-            max_tokens=4096,
-        )
+        with use_agent_name("resume_parser"):
+            raw = await invoke_chat(
+                _PARSE_SYSTEM,
+                f"Parse this resume:\n\n{text}",
+                temperature=0.1,
+                max_tokens=4096,
+            )
         # Strip markdown fences if present
         raw = re.sub(r"^```(?:json)?\s*", "", raw.strip(), flags=re.IGNORECASE)
         raw = re.sub(r"\s*```$", "", raw)
@@ -247,6 +255,8 @@ async def _gemini_parse(text: str) -> dict:
         m = re.search(r"\{.*\}", raw, re.DOTALL)
         if m:
             return json.loads(m.group())
+    except GeminiKeyBlockedError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except json.JSONDecodeError:
         raise HTTPException(status_code=422, detail="LLM returned invalid JSON. Please try again.")
     except Exception as e:

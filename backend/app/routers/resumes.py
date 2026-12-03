@@ -18,6 +18,7 @@ from app.core.security import get_current_user
 from app.models.resume import ResumeCreateRequest, ResumeListItem, ResumeUpdateRequest
 from app.agents.pipeline import run_pipeline
 from app.services.pdf_service import compile_latex_to_pdf, generate_pdf_from_resume_doc
+from app.services.secrets_service import GeminiKeyBlockedError
 
 router = APIRouter(prefix="/api/v1/resumes", tags=["resumes"])
 
@@ -72,14 +73,17 @@ async def create_resume(
     profile.pop("_id", None)
 
     # Run pipeline
-    result = await run_pipeline(
-        job_role=body.job_role,
-        company=body.company,
-        job_description=body.job_description,
-        profile=profile,
-        user_id=user_id,
-        template_key=body.template_key,
-    )
+    try:
+        result = await run_pipeline(
+            job_role=body.job_role,
+            company=body.company,
+            job_description=body.job_description,
+            profile=profile,
+            user_id=user_id,
+            template_key=body.template_key,
+        )
+    except GeminiKeyBlockedError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
 
     if not result.success:
         raise HTTPException(status_code=500, detail=result.error or "Pipeline failed.")

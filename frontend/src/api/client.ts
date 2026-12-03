@@ -103,6 +103,99 @@ export const healthApi = {
   check: () => api.get('/health'),
 }
 
+// ── Secrets & Observability ───────────────────────────────────────────────────
+export interface GeminiSecretStatus {
+  has_key: boolean
+  masked_key: string
+  key_fingerprint: string
+  label: string
+  status: 'not_configured' | 'active' | 'blocked'
+  blocked_at: string | null
+  block_reason: string | null
+  block_count: number
+  free_tier_token_limit: number
+  tokens_consumed_current_key: number
+  requests_current_key: number
+  model: string
+  server_fallback_available: boolean
+  updated_at: string | null
+}
+
+export interface ObservabilityTimelinePoint {
+  timestamp: string
+  label: string
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  cumulative_tokens: number
+  status: 'success' | 'blocked' | 'error'
+  agent: string
+  key_fingerprint: string
+  masked_key: string
+  block_reason: string | null
+  latency_ms: number
+}
+
+export interface ObservabilityAgentBreakdown {
+  agent: string
+  total_tokens: number
+  prompt_tokens: number
+  completion_tokens: number
+  requests: number
+  blocked_count: number
+}
+
+export interface ObservabilityKeyHistoryItem {
+  key_fingerprint: string
+  masked_key: string
+  label: string
+  status: 'active' | 'blocked' | 'replaced' | 'server_env'
+  tokens_consumed: number
+  prompt_tokens: number
+  completion_tokens: number
+  requests: number
+  blocked_count: number
+  blocked_at: string | null
+  block_reason: string | null
+  last_used_at: string | null
+}
+
+export interface ObservabilityData {
+  summary: {
+    total_tokens: number
+    prompt_tokens: number
+    completion_tokens: number
+    current_key_tokens: number
+    current_key_requests: number
+    total_requests: number
+    successful_requests: number
+    blocked_events_count: number
+    key_status: 'not_configured' | 'active' | 'blocked'
+    blocked_at: string | null
+    block_reason: string | null
+    free_tier_token_limit: number
+    quota_used_percent: number
+    key_fingerprint: string
+    masked_key: string
+    label: string
+  }
+  timeline: ObservabilityTimelinePoint[]
+  by_agent: ObservabilityAgentBreakdown[]
+  key_history: ObservabilityKeyHistoryItem[]
+}
+
+export const secretsApi = {
+  getGemini: () => api.get<GeminiSecretStatus>('/secrets/gemini'),
+  saveGemini: (payload: { api_key: string; label?: string; free_tier_token_limit?: number }) =>
+    api.put<GeminiSecretStatus>('/secrets/gemini', payload),
+  updateGemini: (payload: { api_key?: string; label?: string; free_tier_token_limit?: number }) =>
+    api.patch<GeminiSecretStatus>('/secrets/gemini', payload),
+  reactivateGemini: () => api.post<GeminiSecretStatus>('/secrets/gemini/reactivate'),
+  deleteGemini: () => api.delete('/secrets/gemini'),
+  getObservability: (scope: 'all' | 'current' = 'all', limit = 100) =>
+    api.get<ObservabilityData>(`/secrets/observability?scope=${scope}&limit=${limit}`),
+}
+
 // ── JD Resume (Agentic pipeline) ──────────────────────────────────────────────
 export const jdResumeApi = {
   /**
