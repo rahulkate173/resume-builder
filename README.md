@@ -1,263 +1,365 @@
+<div align="center">
+
 # 🧠 AI Resume Builder v2
 
-> Production-grade, decoupled full-stack resume builder powered by a **multi-agent AI pipeline** — FastAPI · React · MongoDB · LaTeX
+**Production-grade, decoupled full-stack resume platform powered by LangGraph multi-agent orchestration, dual-LLM routing (Gemini + Groq), MCP integrations, and live LaTeX-to-PDF compilation.**
 
 [![CI/CD](https://github.com/rahulkate173/resume-builder/actions/workflows/ci.yml/badge.svg)](https://github.com/rahulkate173/resume-builder/actions/workflows/ci.yml)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![LangGraph](https://img.shields.io/badge/LangGraph-Orchestrated-1C3C3C)
+![MongoDB](https://img.shields.io/badge/MongoDB-Motor_Async-47A248?logo=mongodb&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-blue)
+
+</div>
 
 ---
 
-## ✨ Features
+## ✨ Highlights
 
-- Decoupled FastAPI backend and React frontend.
-- JWT authentication and MongoDB-backed profiles and resumes.
-- LangGraph-orchestrated agent workflows using Gemini through LangChain.
-- LaTeX templates with deterministic fallbacks when AI is unavailable.
-- Docker Compose deployment and GitHub Actions CI.
+- **7-Agent JD-Tailored LangGraph Pipeline (SSE Streaming)** — Researches the target company via Tavily, distills job requirements, pulls relevant GitHub repositories via MCP/GitHub API, drafts ATS-ready LaTeX, and iteratively self-corrects via PDF compilation + `@veriworkly/ats-engine-mcp` until quality thresholds pass.
+- **Dual-LLM Provider Architecture (Gemini + Groq)** — Routes LaTeX generation, JD summarization, bullet rewriting, and executive summaries through **Gemini** (with multi-model retry/fallback), while **Groq** (`qwen/qwen3.8-27b`) powers fast ATS auditing and intelligent PDF-to-profile structuring.
+- **Zero-Token & Hybrid PDF Resume Import** — Extracts reading-order text (including multi-column layouts) and embedded hyperlink annotations with **PyMuPDF / pdfplumber**, then structures fields either deterministically or with **Groq AI** into your saved profile.
+- **BYOK Encrypted Secrets & Token Observability** — Per-user Fernet-encrypted Gemini and Groq API keys with model selection, quota/block detection, key rotation, and live token/latency telemetry dashboards.
+- **Deterministic Fallbacks Everywhere** — Every agent and parser degrades gracefully to deterministic heuristics so the application stays functional even offline or without API keys.
 
 ---
 
-## 🏗️ Architecture
+## 🤖 Agent Orchestration Architecture
 
+### 1. System-Wide Multi-Agent & Provider Routing
+
+```mermaid
+flowchart TB
+    subgraph Client["React 18 + Vite Frontend"]
+        UI_UP["UploadResumePage / Profile"]
+        UI_JD["JDResumePage (SSE Stream)"]
+        UI_ED["Editor + AIAgentPanel"]
+        UI_SEC["Secrets & Observability"]
+    end
+
+    subgraph API["FastAPI Backend (/api/v1)"]
+        R_PROF["/profiles/parse-resume"]
+        R_JD["/jd-resume/generate (SSE)"]
+        R_RES["/resumes (CRUD + Export)"]
+        R_AGT["/agents/* (Copilot)"]
+        R_SEC["/secrets/* (BYOK Vault)"]
+    end
+
+    subgraph Context["Per-User Key Resolution & Telemetry"]
+        CTX_G["use_user_gemini_context"]
+        CTX_Q["use_user_groq_context"]
+        OBS[("MongoDB: user_secrets & usage_events")]
+    end
+
+    subgraph Providers["LLM & Tooling Layer"]
+        GEM["Gemini via LangChain\n(3.5-flash -> 3.5-flash-lite -> 3.0 -> 3.6)"]
+        GROQ["Groq via langchain_groq\n(qwen/qwen3.8-27b + fallbacks)"]
+        TAV["Tavily Web Search"]
+        GH["GitHub MCP / REST API"]
+        ATS["@veriworkly/ats-engine-mcp"]
+        PDF["PyMuPDF + pdfplumber + LaTeX Compiler"]
+        DET["Deterministic Heuristic Fallbacks"]
+    end
+
+    UI_UP --> R_PROF
+    UI_JD --> R_JD
+    UI_ED --> R_RES
+    UI_ED --> R_AGT
+    UI_SEC --> R_SEC
+
+    R_PROF --> CTX_Q
+    R_JD --> CTX_G
+    R_RES --> CTX_G
+    R_AGT --> CTX_G
+    R_AGT --> CTX_Q
+    R_SEC --> OBS
+
+    CTX_G --> GEM
+    CTX_Q --> GROQ
+    CTX_G -.-> DET
+    CTX_Q -.-> DET
+
+    R_PROF --> PDF
+    R_JD --> TAV
+    R_JD --> GH
+    R_JD --> ATS
+    R_RES --> ATS
+    R_RES --> PDF
 ```
+
+---
+
+### 2. LangGraph Workflows (JD-Tailored & Standard Pipelines)
+
+#### A. 7-Agent JD-Tailored Resume Pipeline (`POST /api/v1/jd-resume/generate`)
+
+```mermaid
+flowchart LR
+    START(["START: Role + Company + JD + Profile"]) --> TPL["1. select_template\n(executive / modern / classic / compact)"]
+    TPL --> WEB["2. web_search\n(Tavily Company Intel)"]
+    WEB --> SUM["3. summary\n(Gemini JD & Intel Distiller)"]
+    SUM --> PROF["4. profile\n(Essential Profile Extractor)"]
+    PROF --> GH["5. github\n(GitHub MCP Top Repo Picker)"]
+    GH --> GEN["6. generate\n(Gemini LaTeX Writer)"]
+    GEN --> REV["7. review\n(LaTeX Validate -> PDF Compile -> ATS MCP)"]
+
+    REV -->|"passed: ATS > 80 & Similarity > 75\nOR iterations >= 5"| COMP["compile_pdf\n(latexonline.cc / pdflatex)"]
+    REV -->|"needs improvement\n(feedback injected)"| GEN
+
+    COMP --> DB["persist\n(MongoDB: LaTeX + Base64 PDF + Scores)"]
+    DB --> ENDNODE(["END: SSE done + resume_id"])
+```
+
+#### B. Standard Resume & PDF Import Flows
+
+```mermaid
+flowchart LR
+    subgraph Std["Standard Pipeline (POST /api/v1/resumes)"]
+        S1["select_template"] --> S2["generate (Gemini)"]
+        S2 --> S3["verify (ATS MCP + PDF)"]
+        S3 -->|"not passed & iter < 5"| S2
+        S3 -->|"passed or iter >= 5"| S4["finalize (MongoDB)"]
+    end
+
+    subgraph Parse["PDF Profile Import (POST /api/v1/profiles/parse-resume)"]
+        P1["PyMuPDF / pdfplumber\n(Multi-column text + URI links)"] --> P2{"use_groq=true?"}
+        P2 -->|"Yes"| P3["GroqPdfParserAgent\n(qwen/qwen3.8-27b + fallbacks)"]
+        P3 --> P4["Merge missing fields\nfrom Deterministic Parser"]
+        P2 -->|"No"| P5["Deterministic Section Parser\n(Heading + Date + Link Rules)"]
+        P4 --> P6["Normalized UserProfile"]
+        P5 --> P6
+    end
+```
+
+---
+
+## 🧩 Agent & Service Inventory
+
+| Component | Module | Provider / Engine | Purpose |
+|---|---|---|---|
+| **JD Tailored Pipeline** | [jd_resume_pipeline.py](backend/app/agents/jd_resume_pipeline.py) | LangGraph + Gemini + Tavily + GitHub + ATS MCP | 7-stage SSE-streamed JD resume generator with self-correction loop (up to 5 iterations) |
+| **Standard Pipeline** | [pipeline.py](backend/app/agents/pipeline.py) | LangGraph + Gemini + ATS MCP | Template fill, verification loop, and PDF persistence |
+| **PDF Parser Agent** | [pdf_parser_agent.py](backend/app/agents/pdf_parser_agent.py) | Groq (`qwen/qwen3.8-27b`) + Deterministic Merge | Structures raw PDF text & hyperlinks into `UserProfile` JSON |
+| **ATS Auditor (Agent 2)** | [ats_auditor.py](backend/app/agents/ats_auditor.py) | Groq (`ChatGroq`) + Heuristic Fallback | Scores LaTeX resumes against JDs and suggests fixes |
+| **Bullet Rewriter** | [bullet_rewriter.py](backend/app/agents/bullet_rewriter.py) | Gemini (`invoke_chat`) | Rewrites bullets into quantified XYZ impact statements |
+| **Summary Generator** | [summary_generator.py](backend/app/agents/summary_generator.py) | Gemini (`invoke_chat`) | Generates tailored executive summaries by seniority |
+| **JD Parser** | [jd_parser.py](backend/app/agents/jd_parser.py) | Gemini (`invoke_chat`) | Extracts required skills, gaps, and match analysis |
+| **LLM Router** | [llm.py](backend/app/agents/llm.py) | Gemini & Groq via LangChain | Transient retry, model fallback chain, and token telemetry |
+| **Deterministic Engine** | [resume_parser_service.py](backend/app/services/resume_parser_service.py) / [fallback.py](backend/app/agents/fallback.py) | PyMuPDF + pdfplumber + Rules | Multi-column PDF parser & offline AI fallback |
+
+---
+
+## 🏗️ Repository Structure
+
+```text
 resume-builder/
-├── backend/                 # FastAPI (Python 3.11)
-│   └── app/
-│       ├── core/            # Config, DB, Security
-│       ├── models/          # Pydantic v2 schemas
-│       ├── routers/         # Auth, Profiles, Resumes, Agents
-│       ├── agents/          # Multi-agent AI pipeline
-│       └── services/        # LaTeX templates, PDF service
-├── frontend/                # React 18 + Vite + TypeScript + Tailwind
-│   └── src/
-│       ├── api/             # Axios client with auto-refresh
-│       ├── store/           # Zustand state management
-│       ├── pages/           # Landing, Login, Register, Dashboard, Editor
-│       ├── components/      # Navbar, FormEditor, AIAgentPanel, Templates
-│       └── __tests__/       # Vitest unit tests
-├── docker-compose.yml       # Production Docker stack
-├── run.bat / run.sh         # One-command dev startup
-└── .github/workflows/ci.yml # GitHub Actions CI/CD
+├── backend/                          # FastAPI (Python 3.12+)
+│   ├── app/
+│   │   ├── main.py                   # FastAPI app factory, CORS, GZip, /health & /api/v1/health
+│   │   ├── core/                     # Settings (pydantic-settings), Motor MongoDB, JWT, Fernet crypto
+│   │   ├── models/                   # Pydantic v2 schemas (User, Profile, Resume, Agent, Secret)
+│   │   ├── routers/                  # auth, profiles, resumes, jd_resume, agents, secrets
+│   │   ├── agents/                   # LangGraph pipelines, Gemini/Groq LLM wrappers, fallbacks
+│   │   └── services/                 # LaTeX templates, PDF compiler, MCP clients, Secrets, Parser
+│   ├── tests/                        # 98 pytest + httpx async unit/integration tests
+│   ├── .env.example                  # Backend environment template
+│   ├── Dockerfile
+│   └── requirements.txt
+├── frontend/                         # React 18 + Vite 5 + TypeScript + Tailwind CSS
+│   ├── src/
+│   │   ├── api/client.ts             # Axios client with JWT auto-refresh & typed endpoints
+│   │   ├── store/                    # Zustand stores (auth, resume editor state)
+│   │   ├── pages/                    # Landing, Login, Register, Dashboard, Editor,
+│   │   │                             # JDResumePage, UploadResumePage, Profile, Secrets
+│   │   ├── components/               # Navbar, FormEditor, AIAgentPanel, ObservabilityCharts, etc.
+│   │   └── __tests__/                # Vitest + Testing Library unit tests
+│   ├── nginx.conf
+│   └── Dockerfile
+├── docker-compose.yml                # MongoDB + Backend + Nginx Frontend stack
+└── .github/workflows/ci.yml          # GitHub Actions CI/CD
 ```
 
 ---
 
-## 🤖 Multi-Agent AI Pipeline
+## 🔐 BYOK Secrets & Observability
 
-```
-User input (JD + Profile)
-        ↓
-  Template Selector          ← auto-selects best template
-        ↓
-  Agent 1 — Generator        ← Gemini via LangChain
-        ↓
-  Agent 2 — Verifier  ←──── LangGraph loop up to 3× until score ≥ 80/100
-        ↓
-  PDF Compiler               ← latexonline.cc / local pdflatex
-        ↓
-  MongoDB persist            ← cache LaTeX + PDF
-```
+Users can supply their own **Gemini** and **Groq** API keys from the **Secrets** page (`/secrets`), stored encrypted with Fernet in MongoDB (`user_secrets`) and resolved per-request via async `ContextVar`s (`use_user_gemini_context` / `use_user_groq_context`):
 
-**Deterministic fallbacks** guarantee the app works without any API keys.
+1. **Precedence**: Per-user encrypted key (if configured and not blocked) → Server `.env` fallback key → Deterministic fallback mode.
+2. **Model Selection**: Choose primary Gemini and Groq models directly in the UI; changes persist via `PATCH /api/v1/secrets/{provider}`.
+3. **Observability**: Every LLM call logs prompt/completion/total tokens, latency (ms), agent name, model ID, and quota/block events, visualized on `/secrets`.
 
 ---
 
 ## 🚀 Quick Start
 
-### Option A — One command (recommended)
+### Option A — Local Development
 
-**Windows:**
-```bat
-run.bat
-```
-
-**macOS / Linux:**
-```bash
-chmod +x run.sh && ./run.sh
-```
-
-This automatically:
-- Creates a Python virtual environment
-- Installs all backend + frontend dependencies
-- Copies `.env.example` → `.env`
-- Starts both servers concurrently
-
-### Option B — Manual
-
-**Backend:**
+**1. Backend**
 ```bash
 cd backend
 python -m venv .venv
 # Windows: .venv\Scripts\activate
-# Unix:    source .venv/bin/activate
+# macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # Add your API keys
+cp .env.example .env   # Configure MONGODB_URI, JWT_SECRET_KEY, and optional AI keys
 uvicorn app.main:app --reload --port 8000
 ```
 
-**Frontend:**
+**2. Frontend**
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-**URLs:**
 | Service | URL |
 |---|---|
 | Frontend | http://localhost:5173 |
 | Backend API | http://localhost:8000 |
 | Swagger UI | http://localhost:8000/docs |
 | ReDoc | http://localhost:8000/redoc |
+| Health Check | http://localhost:8000/api/v1/health |
 
----
-
-## 🐳 Docker Compose (Production)
+### Option B — Docker Compose
 
 ```bash
-# Copy and configure env
 cp backend/.env.example backend/.env
-# Edit backend/.env with your API keys
-
-# Start full stack
+# Edit backend/.env with your secrets and API keys
 docker compose up --build
-
-# App: http://localhost:3000
-# API: http://localhost:8000
 ```
+
+- **Frontend**: http://localhost:3000
+- **Backend API**: http://localhost:8000
 
 ---
 
 ## ⚙️ Environment Variables
 
-Create `backend/.env` from `backend/.env.example`:
+Create `backend/.env` from [backend/.env.example](backend/.env.example):
 
 ```env
 # MongoDB (required)
 MONGODB_URI=mongodb://localhost:27017
 MONGODB_DB_NAME=resume_builder
 
-# JWT (required; generate a random 32+ character value and keep it backend-only)
+# JWT (required; generate a unique 32+ character secret)
+# python -c "import secrets; print(secrets.token_urlsafe(48))"
 JWT_SECRET_KEY=<generated-secret>
 
-# Gemini via LangChain (optional — deterministic fallbacks are available)
+# Gemini via LangChain (optional — deterministic fallbacks available)
 GEMINI_API_KEY=your-gemini-api-key
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash
 
-# Groq (small PDF parsing agent — optional)
-# Get a key at: https://console.groq.com
-# Default model: meta-llama/llama-prompt-guard-2-86m; falls back to deterministic
-# parsing if Groq rejects chat/completion. Switch to e.g. llama-3.1-8b-instant
-# for generative structuring.
+# Groq (ATS auditor & PDF structuring agent — optional)
 GROQ_API_KEY=your-groq-api-key
-GROQ_AGENT_MODEL=meta-llama/llama-prompt-guard-2-86m
+GROQ_AGENT_MODEL=qwen/qwen3.8-27b
+GROQ_BASE_URL=https://api.groq.com
+GROQ_TIMEOUT_SECONDS=30
 
-# LangSmith tracing (optional)
-LANGSMITH_TRACING=true
-LANGSMITH_API_KEY=your-langsmith-api-key
+# Tavily & GitHub (optional — enriches JD-tailored pipeline)
+TAVILY_API_KEY=your-tavily-api-key
+GITHUB_TOKEN=your-github-personal-access-token
+
+# LangSmith Tracing (optional)
+LANGSMITH_TRACING=false
+# LANGSMITH_API_KEY=your-langsmith-api-key
 # LANGSMITH_PROJECT=resume-builder
 
-# PDF Backend
+# PDF / LaTeX Compiler
 LATEX_BACKEND=latexonline   # or: local (requires pdflatex)
+LATEX_ONLINE_URL=https://latexonline.cc/compile
+
+# CORS Origins
+ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
 ```
 
-LangSmith traces are sent only when tracing is enabled and a valid API key is set.
-
-> **No API keys?** The app runs in **fallback mode** — deterministic heuristics handle all AI tasks.
-
-### Render + Vercel deployment
-
-- Deploy `backend/` as a Render web service using `backend/Dockerfile` (or install
-  `backend/requirements.txt` and start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`).
-- In Render, set `MONGODB_URI`, `MONGODB_DB_NAME`, `JWT_SECRET_KEY`,
-  `ALLOWED_ORIGINS`, and `GEMINI_API_KEY` as environment variables. Generate a
-  unique signing secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
-  `ALLOWED_ORIGINS` can be a single origin or a comma-separated list containing the
-  exact Vercel origin, for example `https://your-app.vercel.app`. JSON arrays are also
-  accepted, for example `["https://your-app.vercel.app"]`.
-- In Vercel, set `VITE_API_BASE_URL` to the Render service URL ending in `/api/v1`,
-  for example `https://your-service.onrender.com/api/v1`, then redeploy.
-- Keep `JWT_SECRET_KEY` only on the backend. Never add it to Vercel or a `VITE_*`
-  variable. Keep `.env` files out of Git.
+> **Note:** `GROQ_BASE_URL` should be the origin `https://api.groq.com` (the `groq` SDK appends `/openai/v1` automatically; if `/openai/v1` is present, backend settings normalize it safely).
 
 ---
 
 ## 📋 API Reference
 
-### Auth
+### Auth (`/api/v1/auth`)
 | Method | Endpoint | Description |
 |---|---|---|
 | `POST` | `/api/v1/auth/register` | Register new user |
-| `POST` | `/api/v1/auth/login` | Login → JWT tokens |
+| `POST` | `/api/v1/auth/login` | Authenticate → access & refresh JWTs |
 | `POST` | `/api/v1/auth/refresh` | Refresh access token |
-| `GET`  | `/api/v1/auth/me` | Current user info |
+| `GET` | `/api/v1/auth/me` | Get current authenticated user |
 
-### Profiles
+### Profiles (`/api/v1/profiles`)
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET`  | `/api/v1/profiles/me` | Get/auto-create profile |
-| `PUT`  | `/api/v1/profiles/me` | Update profile fields |
+| `GET` | `/api/v1/profiles/me` | Get or auto-create user profile |
+| `PUT` | `/api/v1/profiles/me` | Update user profile fields |
+| `POST` | `/api/v1/profiles/parse-resume` | Upload `.pdf`/`.txt` resume (`?apply=true&use_groq=true`) |
+| `POST` | `/api/v1/profiles/github/repos` | Fetch public GitHub repositories for import |
 
-### Secrets
+### Resumes & JD Pipeline (`/api/v1/resumes`, `/api/v1/jd-resume`)
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET`  | `/api/v1/secrets/gemini` | Get Gemini API key status + selected model |
-| `PUT`  | `/api/v1/secrets/gemini` | Save/replace Gemini API key, label, model, and token budget |
-| `PATCH`| `/api/v1/secrets/gemini` | Partially update Gemini key/label/model/budget |
-| `POST` | `/api/v1/secrets/gemini/reactivate` | Retry a blocked Gemini key |
-| `DELETE` | `/api/v1/secrets/gemini` | Remove the Gemini API key |
-| `GET`  | `/api/v1/secrets/groq` | Get Groq API key status + selected model |
-| `PUT`  | `/api/v1/secrets/groq` | Save/replace Groq API key, label, and model |
-| `PATCH`| `/api/v1/secrets/groq` | Partially update Groq key/label/model |
-| `DELETE` | `/api/v1/secrets/groq` | Remove the Groq API key |
-| `GET`  | `/api/v1/secrets/observability` | Token consumption, block events, and key rotation |
-
-### Resumes
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET`  | `/api/v1/resumes` | List resumes (paginated) |
-| `POST` | `/api/v1/resumes` | Create + run AI pipeline |
-| `GET`  | `/api/v1/resumes/{id}` | Get resume detail |
-| `PUT`  | `/api/v1/resumes/{id}` | Update resume |
+| `GET` | `/api/v1/resumes` | List resumes (paginated) |
+| `POST` | `/api/v1/resumes` | Create resume + run standard LangGraph pipeline |
+| `GET` | `/api/v1/resumes/{id}` | Get resume details |
+| `PUT` | `/api/v1/resumes/{id}` | Update resume content / LaTeX |
 | `DELETE` | `/api/v1/resumes/{id}` | Delete resume |
-| `POST` | `/api/v1/resumes/{id}/duplicate` | Clone resume |
-| `POST` | `/api/v1/resumes/{id}/export/pdf` | Export as PDF |
+| `POST` | `/api/v1/resumes/{id}/duplicate` | Clone an existing resume |
+| `POST` | `/api/v1/resumes/{id}/export/pdf` | Compile and download PDF |
+| `POST` | `/api/v1/jd-resume/generate` | Run 7-agent JD pipeline with real-time SSE stream |
 
-### AI Agents
+### AI Agents (`/api/v1/agents`)
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/v1/agents/rewrite-bullet` | XYZ bullet rewriter |
-| `POST` | `/api/v1/agents/ats-audit` | ATS compliance score |
-| `POST` | `/api/v1/agents/tailor-to-jd` | JD gap analysis |
-| `POST` | `/api/v1/agents/generate-summary` | Executive summary |
-| `GET`  | `/api/v1/agents/models` | Model status |
+| `POST` | `/api/v1/agents/rewrite-bullet` | XYZ formula bullet rewriter (Gemini) |
+| `POST` | `/api/v1/agents/ats-audit` | ATS compliance & JD audit (Groq + fallback) |
+| `POST` | `/api/v1/agents/tailor-to-jd` | JD keyword gap analysis (Gemini) |
+| `POST` | `/api/v1/agents/generate-summary` | Tailored executive summary (Gemini) |
+| `GET` | `/api/v1/agents/models` | Active model configuration & availability |
 
----
-
-## 🎨 Resume Templates
-
-| Template | Style | Best For |
+### Secrets & Health (`/api/v1/secrets`, `/health`)
+| Method | Endpoint | Description |
 |---|---|---|
-| `executive` | ATS Monochrome (Jake's Resume) | Corporate & engineering |
-| `modern` | Tech Minimal | Startups & FAANG |
-| `classic` | Harvard Serif Academic | Research & finance |
-| `compact` | Two-Column Dense | Senior engineers |
+| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/secrets/gemini` | Manage encrypted Gemini API key & model |
+| `POST` | `/api/v1/secrets/gemini/reactivate` | Clear blocked state and retry Gemini key |
+| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/secrets/groq` | Manage encrypted Groq API key & model |
+| `GET` | `/api/v1/secrets/observability` | Query token consumption, latency, and block logs |
+| `GET` | `/api/v1/health` (and `/health`) | Database & AI availability health check |
 
 ---
 
-## 🧪 Testing
+## 🎨 LaTeX Templates
 
-**Backend:**
+| Key | Style | Best For |
+|---|---|---|
+| `executive` | ATS Monochrome (Jake's Resume) | Software engineering & corporate roles |
+| `modern` | Tech Minimal (monospace tags) | Startups & product teams |
+| `classic` | Harvard Serif Academic | Research, ML, & finance |
+| `compact` | Two-Column Dense | Senior engineers with extensive history |
+
+---
+
+## 🧪 Testing & Typechecking
+
+**Backend**
 ```bash
-cd backend
-pip install pytest pytest-asyncio httpx
-pytest tests/ -v
+backend/.venv/Scripts/python.exe -m pytest backend/tests -v
 ```
 
-**Frontend:**
+**Frontend**
 ```bash
 cd frontend
-npm test
+npm test -- --run
+npx tsc --noEmit
 ```
+
+---
+
+## ☁️ Deployment (Render + Vercel)
+
+- **Backend (Render)**: Deploy `backend/` using `backend/Dockerfile` or `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Configure `MONGODB_URI`, `MONGODB_DB_NAME`, `JWT_SECRET_KEY`, `ALLOWED_ORIGINS` (e.g. `https://your-app.vercel.app`), and optional AI keys.
+- **Frontend (Vercel)**: Deploy `frontend/` and set `VITE_API_BASE_URL` to your Render API base ending in `/api/v1` (e.g. `https://your-service.onrender.com/api/v1`). Keep `JWT_SECRET_KEY` backend-only.
 
 ---
 
@@ -265,19 +367,18 @@ npm test
 
 | Layer | Technology |
 |---|---|
-| Backend | FastAPI 0.115 · Python 3.11 · Pydantic v2 |
+| Backend | FastAPI 0.115 · Python 3.12 · Pydantic v2 |
 | Database | MongoDB 7 · Motor 3 (async) |
-| Auth | JWT (HS256) · bcrypt |
-| AI LLMs | Gemini via LangChain · LangGraph workflows |
-| PDF | LaTeX → latexonline.cc or local pdflatex |
-| Frontend | React 18 · Vite 5 · TypeScript 5 · Tailwind CSS 3 |
-| State | Zustand 5 |
-| Tests | pytest-asyncio · Vitest |
-| CI/CD | GitHub Actions → GHCR Docker images |
-| Containers | Docker · Docker Compose |
+| Auth & Crypto | JWT (`PyJWT`) · bcrypt · Fernet encryption |
+| AI Orchestration | LangGraph 1.2 · LangChain · Gemini · Groq (`qwen/qwen3.8-27b`) · Tavily |
+| MCP Tooling | `@veriworkly/ats-engine-mcp` · GitHub MCP |
+| PDF & LaTeX | PyMuPDF (`fitz`) · pdfplumber · `latexonline.cc` / `pdflatex` |
+| Frontend | React 18 · Vite 5 · TypeScript 5 · Tailwind CSS 3 · Zustand 5 |
+| Testing | pytest-asyncio · Vitest · Testing Library |
+| CI/CD & Infra | GitHub Actions · Docker · Docker Compose · Nginx |
 
 ---
 
 ## 📄 License
 
-MIT © 2024 Rahul Kate
+MIT © 2024–2026 Rahul Kate
