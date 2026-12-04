@@ -15,6 +15,13 @@ async def test_health_endpoint(client):
 
 
 @pytest.mark.asyncio
+async def test_root_health_endpoint(client):
+    resp = await client.get("/health")
+    assert resp.status_code == 200
+    assert "status" in resp.json()
+
+
+@pytest.mark.asyncio
 async def test_docs_accessible(client):
     resp = await client.get("/docs")
     assert resp.status_code == 200

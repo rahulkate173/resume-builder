@@ -78,7 +78,7 @@ describe('Profile page resume upload', () => {
     fireEvent.change(fileInput, { target: { files: [file] } })
 
     await waitFor(() => {
-      expect(parseSpy).toHaveBeenCalledWith(file, true)
+      expect(parseSpy).toHaveBeenCalledWith(file, true, false)
     })
 
     await waitFor(() => {

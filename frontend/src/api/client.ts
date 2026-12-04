@@ -63,10 +63,14 @@ export const profileApi = {
   update: (data: Record<string, unknown>) => api.put('/profiles/me', data),
   githubRepos: (githubUsername: string) =>
     api.post('/profiles/github/repos', { github_username: githubUsername }),
-  parseResume: (file: File, apply = false) => {
+  parseResume: (file: File, apply = false, useGroq = false) => {
     const form = new FormData()
     form.append('file', file)
-    return api.post(`/profiles/parse-resume${apply ? '?apply=true' : ''}`, form, {
+    const params = new URLSearchParams()
+    if (apply) params.set('apply', 'true')
+    if (useGroq) params.set('use_groq', 'true')
+    const query = params.toString()
+    return api.post(`/profiles/parse-resume${query ? `?${query}` : ''}`, form, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 60_000,
     })

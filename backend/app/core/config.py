@@ -100,7 +100,7 @@ class Settings(BaseSettings):
     # Get a key at: https://console.groq.com
     groq_api_key: Optional[str] = None
     groq_agent_model: str = "qwen/qwen3.8-27b"
-    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_base_url: str = "https://api.groq.com"
     groq_timeout_seconds: float = 30.0
 
     @property
@@ -128,7 +128,16 @@ class Settings(BaseSettings):
     @classmethod
     def _default_groq_agent_model(cls, value: str) -> str:
         """An empty GROQ_AGENT_MODEL (e.g. from a local .env) falls back to the default."""
-        return value or "meta-llama/llama-prompt-guard-2-86m"
+        return (value or "").strip() or "qwen/qwen3.8-27b"
+
+    @field_validator("groq_base_url", mode="after")
+    @classmethod
+    def _normalize_groq_base_url(cls, value: str) -> str:
+        """Groq SDK appends /openai/v1 itself; strip it if supplied via .env."""
+        cleaned = (value or "").strip().rstrip("/")
+        if cleaned.lower().endswith("/openai/v1"):
+            cleaned = cleaned[: -len("/openai/v1")]
+        return cleaned or "https://api.groq.com"
 
     # ── PDF / LaTeX backend ───────────────────────────────────────────────
     latex_backend: str = "latexonline"

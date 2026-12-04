@@ -26,6 +26,7 @@ HTTP client needed.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -34,12 +35,48 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.core.config import get_settings
 from app.models.profile import UserProfile
-from app.services.resume_parser_service import normalize_parsed_profile
+from app.services.resume_parser_service import (
+    normalize_parsed_profile,
+    parse_resume_text_to_profile,
+)
+from app.services.secrets_service import get_active_groq_context
+
+logger = logging.getLogger(__name__)
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
-_BRACE_RE = re.compile(r"\{.*\}", re.DOTALL)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_UNCLOSED_THINK_RE = re.compile(r"<think>.*?(?=\{)", re.DOTALL | re.IGNORECASE)
 
 _DEFAULT_MODEL = "meta-llama/llama-prompt-guard-2-86m"
+_FALLBACK_GROQ_MODELS = (
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+    "qwen/qwen3-32b",
+)
+_PROFILE_LIST_OR_STR_KEYS = (
+    "full_name",
+    "email",
+    "phone",
+    "location",
+    "linkedin",
+    "github",
+    "linkedin_username",
+    "github_username",
+    "leetcode",
+    "codeforces",
+    "portfolio",
+    "kaggle",
+    "twitter",
+    "custom_links",
+    "professional_summary",
+    "skills",
+    "languages",
+    "education",
+    "experience",
+    "projects",
+    "certifications",
+    "achievements",
+)
 
 
 @dataclass
@@ -49,16 +86,31 @@ class GroqPdfParseResult:
     source: str  # "groq:<model>" | "deterministic" | "deterministic-fallback"
 
 
+def _normalize_groq_base_url(raw_url: Any) -> str:
+    """Groq SDK appends /openai/v1 itself; normalize to origin URL."""
+    cleaned = str(raw_url or "https://api.groq.com").strip().rstrip("/")
+    if cleaned.lower().endswith("/openai/v1"):
+        cleaned = cleaned[: -len("/openai/v1")]
+    return cleaned or "https://api.groq.com"
+
+
 class GroqPdfParserAgent:
     """Thin wrapper over langchain_groq.ChatGroq."""
 
     def __init__(self, settings=None):
         self.settings = settings or get_settings()
-        self.api_key = getattr(self.settings, "groq_api_key", None)
-        self.model = getattr(self.settings, "groq_agent_model", _DEFAULT_MODEL)
-        self.base_url = str(
-            getattr(self.settings, "groq_base_url", "https://api.groq.com/openai/v1")
-        ).rstrip("/")
+        ctx = get_active_groq_context() if settings is None else None
+        self.api_key = (
+            (ctx.api_key if ctx and ctx.api_key else None)
+            or getattr(self.settings, "groq_api_key", None)
+        )
+        self.model = (
+            (ctx.model if ctx and ctx.model else None)
+            or getattr(self.settings, "groq_agent_model", _DEFAULT_MODEL)
+        )
+        self.base_url = _normalize_groq_base_url(
+            getattr(self.settings, "groq_base_url", "https://api.groq.com")
+        )
         self.timeout = float(getattr(self.settings, "groq_timeout_seconds", 30.0))
 
     @property
@@ -75,70 +127,131 @@ class GroqPdfParserAgent:
         if not self.enabled:
             return self._deterministic(text, links, source="deterministic")
 
-        try:
-            raw = await self._call_groq(text, links)
-            data = _extract_json(raw)
-            normalized, blank_fields = normalize_parsed_profile(data or {})
+        det_parsed, _ = parse_resume_text_to_profile(text, links=links)
+        candidate_models = [self.model]
+        for fb in _FALLBACK_GROQ_MODELS:
+            if fb not in candidate_models:
+                candidate_models.append(fb)
 
-            # Validate against the UserProfile shape (best-effort; never blocks).
+        for model_name in candidate_models:
             try:
-                UserProfile(user_id="", **normalized)
-            except Exception:
-                pass
+                raw = await self._call_groq(text, links, model_name=model_name)
+                data = _extract_json(raw)
+                merged = _merge_missing_fields(data or {}, det_parsed)
+                normalized, blank_fields = normalize_parsed_profile(merged)
 
-            return GroqPdfParseResult(normalized, blank_fields, source=f"groq:{self.model}")
-        except Exception:
-            # Any failure (model not generative, network, bad JSON) -> deterministic.
-            return self._deterministic(text, links, source="deterministic-fallback")
+                # Validate against the UserProfile shape (best-effort; never blocks).
+                try:
+                    UserProfile(user_id="", **normalized)
+                except Exception:
+                    pass
+
+                return GroqPdfParseResult(normalized, blank_fields, source=f"groq:{model_name}")
+            except Exception as exc:
+                logger.warning("Groq PDF parser failed with model %s: %s", model_name, exc)
+                msg = str(exc).lower()
+                if any(tok in msg for tok in ("401", "invalid api key", "api_key_invalid", "authentication")):
+                    break
+
+        return self._deterministic(text, links, source="deterministic-fallback")
 
     # ── internals ──────────────────────────────────────────────────────
 
     def _deterministic(self, text: str, links: list[str], source: str) -> GroqPdfParseResult:
-        from app.services.resume_parser_service import parse_resume_text_to_profile
-
         parsed, blank_fields = parse_resume_text_to_profile(text, links=links)
         return GroqPdfParseResult(parsed, blank_fields, source=source)
 
-    async def _call_groq(self, text: str, links: list[str]) -> str:
+    async def _call_groq(
+        self,
+        text: str,
+        links: list[str],
+        *,
+        model_name: str | None = None,
+    ) -> str:
         from langchain_groq import ChatGroq
 
-        chat = ChatGroq(
-            groq_api_key=self.api_key,
-            model_name=self.model,
-            base_url=self.base_url,
-            temperature=0.1,
-            max_tokens=2048,
-            timeout=self.timeout,
-        )
+        target_model = model_name or self.model
+        extra_kwargs: dict[str, Any] = {}
+        if "qwen" in target_model.lower():
+            extra_kwargs["model_kwargs"] = {
+                "reasoning_effort": "none",
+            }
 
-        response = await chat.ainvoke(
-            [
-                SystemMessage(content=_SYSTEM_PROMPT),
-                HumanMessage(content=_user_prompt(text, links)),
-            ]
-        )
-        content = response.content
-        if isinstance(content, list):
-            content = "".join(
-                part.get("text", "")
-                for part in content
-                if isinstance(part, dict)
+        async def _invoke(with_extra: bool) -> str:
+            kwargs: dict[str, Any] = {
+                "groq_api_key": self.api_key,
+                "model_name": target_model,
+                "base_url": self.base_url,
+                "temperature": 0.1,
+                "max_tokens": 4096,
+                "timeout": self.timeout,
+            }
+            if with_extra and extra_kwargs:
+                kwargs.update(extra_kwargs)
+
+            chat = ChatGroq(**kwargs)
+            response = await chat.ainvoke(
+                [
+                    SystemMessage(content=_SYSTEM_PROMPT),
+                    HumanMessage(content=_user_prompt(text, links)),
+                ]
             )
-        if not content or not str(content).strip():
-            raise RuntimeError("Groq response content was empty")
-        return str(content)
+            content = response.content
+            if isinstance(content, list):
+                content = "".join(
+                    part.get("text", "")
+                    for part in content
+                    if isinstance(part, dict)
+                )
+            if not content or not str(content).strip():
+                raise RuntimeError("Groq response content was empty")
+            return str(content)
+
+        try:
+            return await _invoke(with_extra=True)
+        except Exception as exc:
+            if extra_kwargs and ("400" in str(exc) or "unexpected" in str(exc).lower()):
+                return await _invoke(with_extra=False)
+            raise
+
+
+def _merge_missing_fields(primary: dict[str, Any], fallback: dict[str, Any]) -> dict[str, Any]:
+    """Fill any blank scalar/list fields in *primary* from *fallback* without overwriting."""
+    merged = dict(primary)
+    for key in _PROFILE_LIST_OR_STR_KEYS:
+        val = merged.get(key)
+        fb = fallback.get(key)
+        if not val and fb:
+            merged[key] = fb
+    return merged
 
 
 def _extract_json(raw: str) -> dict[str, Any]:
-    text = raw.strip()
+    text = _THINK_BLOCK_RE.sub("", raw or "").strip()
+    text = _UNCLOSED_THINK_RE.sub("", text).strip()
+
     # Prefer a fenced ```json block.
     m = _JSON_BLOCK_RE.search(text)
     if m:
         return json.loads(m.group(1))
-    # Fall back to the first {...} block.
-    m = _BRACE_RE.search(text)
-    if m:
-        return json.loads(m.group(0))
+
+    # Scan for valid JSON object(s) using JSONDecoder.raw_decode so prose/thinking
+    # containing stray braces never breaks parsing.
+    decoder = json.JSONDecoder()
+    best_obj: dict[str, Any] | None = None
+    for idx, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(text, idx)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            if best_obj is None or len(obj) > len(best_obj):
+                best_obj = obj
+    if best_obj is not None:
+        return best_obj
+
     raise ValueError("No JSON object found in Groq response")
 
 
