@@ -16,25 +16,25 @@ _URL_RE = re.compile(r"https?://[^\s,)>\]\"']+", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 _PHONE_RE = re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}")
 _DATE_RANGE_RE = re.compile(
-    r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4})"
+    r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{1,2}/\d{2,4}|\d{4})"
     r"\s*(?:-|–|—|to)\s*"
-    r"(?:Present|Current|Now|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{4})",
+    r"(?:Present|Current|Now|Ongoing|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|\d{1,2}/\d{2,4}|\d{2,4})",
     re.IGNORECASE,
 )
 _SINGLE_DATE_RE = re.compile(
     r"\b(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{4}|20\d{2}|19\d{2})\b",
     re.IGNORECASE,
 )
-_GPA_RE = re.compile(r"(?:GPA|CGPA|Grade)\s*[:\-]?\s*(\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?)", re.IGNORECASE)
+_GPA_RE = re.compile(r"(?:GPA|CGPA|Grade|Percentage|Score)\s*[:\-]?\s*(\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?|%)?)", re.IGNORECASE)
 _BULLET_PREFIX_RE = re.compile(r"^\s*(?:[•●◦▪▫‣\-–—*]|\d+[.)])\s+")
 
 _DEGREE_RE = re.compile(
-    r"\b(?:B\.?\s?Tech|B\.?\s?E\.?|B\.?\s?S\.?|B\.?\s?Sc\.?|M\.?\s?Tech|M\.?\s?S\.?|M\.?\s?Sc\.?|"
-    r"MBA|Ph\.?\s?D\.?|Bachelor(?:'s)?|Master(?:'s)?|Associate|Diploma|High School|Bachelors|Masters)\b",
+    r"\b(?:B\.?\s?Tech|B\.?\s?E\.?|B\.?\s?S\.?|B\.?\s?Sc\.?|B\.?\s?C\.?\s?A\.?|M\.?\s?Tech|M\.?\s?E\.?|M\.?\s?S\.?|M\.?\s?Sc\.?|M\.?\s?C\.?\s?A\.?|"
+    r"MBA|Ph\.?\s?D\.?|Bachelor(?:'s)?|Master(?:'s)?|Associate|Diploma|High School|Secondary|HSC|SSC|Bachelors|Masters)\b",
     re.IGNORECASE,
 )
 _INSTITUTION_RE = re.compile(
-    r"\b(?:University|Institute|College|School|Academy|Polytechnic|IIT|NIT|IIIT|MIT)\b",
+    r"\b(?:University|Institute|College|School|Academy|Polytechnic|IIT|NIT|IIIT|MIT|BITS|VIT|COEP|PICT|VJTI)\b",
     re.IGNORECASE,
 )
 
@@ -45,14 +45,14 @@ _KNOWN_LANGUAGES = {
 }
 
 _SECTION_ALIASES: list[tuple[str, tuple[str, ...]]] = [
-    ("summary", ("professional summary", "summary", "profile", "career objective", "objective", "about me", "about")),
-    ("education", ("education", "academic background", "academics", "educational qualifications", "qualifications")),
-    ("experience", ("work experience", "professional experience", "experience", "employment history", "employment", "internships", "internship")),
-    ("projects", ("personal projects", "key projects", "academic projects", "selected projects", "projects")),
-    ("skills", ("technical skills", "skills & technologies", "skills and technologies", "core competencies", "skills", "technologies", "tech stack")),
+    ("summary", ("professional summary", "career summary", "executive summary", "profile summary", "summary", "profile", "career objective", "objective", "about me", "about")),
+    ("education", ("education", "education & training", "education and training", "academic background", "academics", "academic qualifications", "academic details", "educational qualifications", "qualifications")),
+    ("experience", ("work experience", "professional experience", "experience", "employment history", "employment", "work history", "career history", "relevant experience", "industry experience", "experience & internships", "internships & experience", "internships", "internship")),
+    ("projects", ("personal projects", "key projects", "academic projects", "selected projects", "technical projects", "software projects", "notable projects", "engineering projects", "projects & research", "projects")),
+    ("skills", ("technical skills", "skills & technologies", "skills and technologies", "skills & tools", "skills and tools", "tools & technologies", "tools and technologies", "technical proficiencies", "core competencies", "areas of expertise", "key skills", "software skills", "skills", "technologies", "tech stack")),
     ("languages", ("programming languages", "languages")),
-    ("certifications", ("certifications & licenses", "certifications", "certificates", "licenses", "courses")),
-    ("achievements", ("achievements & awards", "honors & awards", "achievements", "awards", "honors", "accomplishments")),
+    ("certifications", ("certifications & licenses", "licenses & certifications", "certifications & courses", "certificates & courses", "professional certifications", "training & certifications", "certifications", "certificates", "licenses", "courses")),
+    ("achievements", ("achievements & awards", "awards & achievements", "honors & awards", "awards & honors", "honors & achievements", "key achievements", "achievements", "awards", "honors", "accomplishments", "extracurricular activities")),
 ]
 
 _PROFILE_TRACKED_LABELS = [
@@ -78,6 +78,44 @@ _PROFILE_TRACKED_LABELS = [
 ]
 
 
+def _extract_fitz_page_text(page: Any) -> str:
+    """Extract text from a PyMuPDF page, keeping multi-column layouts separated."""
+    try:
+        blocks = [
+            b for b in (page.get_text("blocks", sort=False) or [])
+            if len(b) >= 7 and b[6] == 0 and isinstance(b[4], str) and b[4].strip()
+        ]
+        page_width = float(getattr(page.rect, "width", 0) or 0)
+        if page_width > 0 and len(blocks) >= 4:
+            narrow = [b for b in blocks if (b[2] - b[0]) < page_width * 0.62]
+            left_cols = [b for b in narrow if b[2] <= page_width * 0.56]
+            right_cols = [b for b in narrow if b[0] >= page_width * 0.42]
+            if len(left_cols) >= 2 and len(right_cols) >= 2:
+                left_top, left_bot = min(b[1] for b in left_cols), max(b[3] for b in left_cols)
+                right_top, right_bot = min(b[1] for b in right_cols), max(b[3] for b in right_cols)
+                if min(left_bot, right_bot) - max(left_top, right_top) > 40:
+                    col_top = max(left_top, right_top)
+                    split_x = page_width * 0.48
+                    headers = sorted(
+                        [b for b in blocks if b[3] <= col_top + 4 and (b[2] - b[0]) >= page_width * 0.55],
+                        key=lambda b: (round(b[1], 1), b[0]),
+                    )
+                    header_ids = {id(b) for b in headers}
+                    left_body = sorted(
+                        [b for b in blocks if id(b) not in header_ids and b[0] < split_x],
+                        key=lambda b: (round(b[1], 1), b[0]),
+                    )
+                    right_body = sorted(
+                        [b for b in blocks if id(b) not in header_ids and b[0] >= split_x],
+                        key=lambda b: (round(b[1], 1), b[0]),
+                    )
+                    ordered = [*headers, *left_body, *right_body]
+                    return "\n".join(b[4].strip() for b in ordered)
+    except Exception:
+        pass
+    return page.get_text("text", sort=True) or ""
+
+
 def extract_pdf_text_and_links(raw: bytes) -> tuple[str, list[str]]:
     """Extract reading-order text and hyperlink URIs from PDF bytes using PyMuPDF (or pdfplumber fallback)."""
     links: list[str] = []
@@ -98,7 +136,7 @@ def extract_pdf_text_and_links(raw: bytes) -> tuple[str, list[str]]:
         pages_text: list[str] = []
         try:
             for page in doc:
-                pages_text.append(page.get_text("text", sort=True) or "")
+                pages_text.append(_extract_fitz_page_text(page))
                 for link in page.get_links():
                     _add_link(link.get("uri"))
         finally:
@@ -259,15 +297,29 @@ def normalize_parsed_profile(raw_parsed: dict[str, Any]) -> tuple[dict[str, Any]
     return normalized, blank_fields
 
 
+def _collapse_letter_spaced(raw: str) -> str:
+    """Collapse letter-spaced PDF headings like 'E D U C A T I O N' or 'W O R K  E X P E R I E N C E'."""
+    groups = re.split(r"\s{2,}", raw.strip())
+    collapsed_groups: list[str] = []
+    for grp in groups:
+        tokens = grp.split()
+        if len(tokens) >= 3 and sum(1 for t in tokens if len(t) == 1) / len(tokens) >= 0.75:
+            collapsed_groups.append("".join(tokens))
+        else:
+            collapsed_groups.append(grp)
+    return " ".join(collapsed_groups)
+
+
 def _match_heading(line: str) -> str | None:
-    if _BULLET_PREFIX_RE.match(line):
-        return None
-    normalized = re.sub(r"[^a-z&\s]", " ", line.lower())
+    stripped = _BULLET_PREFIX_RE.sub("", line).strip()
+    candidate = _collapse_letter_spaced(stripped)
+    normalized = re.sub(r"[^a-z&\s]", " ", candidate.lower())
     normalized = " ".join(normalized.split())
-    if not normalized or len(normalized.split()) > 5:
+    if not normalized or len(normalized.split()) > 6:
         return None
+    compact = normalized.replace(" ", "")
     for section, aliases in _SECTION_ALIASES:
-        if normalized in aliases:
+        if normalized in aliases or any(compact == a.replace(" ", "") for a in aliases):
             return section
     return None
 
@@ -281,11 +333,24 @@ def _split_sections(lines: list[str]) -> tuple[list[str], dict[str, list[str]]]:
         line = " ".join(raw_line.split())
         if not line:
             continue
-        heading = _match_heading(line)
+        heading = _match_heading(raw_line)
         if heading:
             current_section = heading
             sections.setdefault(heading, [])
             continue
+        if ":" in line and not _URL_RE.match(line) and not _BULLET_PREFIX_RE.match(raw_line):
+            prefix, rest = line.split(":", 1)
+            inline_heading = _match_heading(prefix)
+            if inline_heading and rest.strip() and (
+                current_section is None
+                or (current_section != "skills" and inline_heading in {"skills", "languages", "summary"})
+            ):
+                current_section = inline_heading
+                sections.setdefault(inline_heading, [])
+                sections[inline_heading].append(
+                    line if inline_heading in {"skills", "languages"} else rest.strip()
+                )
+                continue
         if current_section is None:
             header_lines.append(line)
         else:
@@ -523,7 +588,20 @@ def _parse_experience(lines: list[str]) -> list[dict[str, Any]]:
             continue
 
         dur, remainder = _extract_duration(line)
-        starts_new = bool(dur) or (current is not None and bool(current["bullets"]))
+        continues_incomplete_header = (
+            current is not None
+            and not current.get("duration")
+            and not current.get("bullets")
+            and (
+                not remainder
+                or not current.get("role")
+                or not current.get("company")
+            )
+        )
+        starts_new = (
+            (bool(dur) and not continues_incomplete_header)
+            or (current is not None and bool(current["bullets"]))
+        )
 
         if current is None or starts_new:
             _flush()

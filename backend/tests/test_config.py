@@ -70,3 +70,14 @@ def test_allowed_origins_normalize_trailing_slashes_in_lists():
 def test_production_settings_reject_weak_jwt_secrets(secret):
     with pytest.raises(ValidationError, match="JWT_SECRET_KEY"):
         Settings(debug=False, jwt_secret_key=secret)
+
+
+def test_groq_base_url_strips_openai_v1_suffix_and_defaults_model():
+    settings = Settings(
+        _env_file=None,
+        jwt_secret_key="s" * 48,
+        groq_base_url="https://api.groq.com/openai/v1/",
+        groq_agent_model="",
+    )
+    assert settings.groq_base_url == "https://api.groq.com"
+    assert settings.groq_agent_model == "qwen/qwen3.8-27b"

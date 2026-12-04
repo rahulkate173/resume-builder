@@ -212,3 +212,56 @@ async def test_parse_resume_extracts_pdf_hyperlink_annotations_without_ai(client
     assert parsed["leetcode"] == "https://leetcode.com/u/janedoe"
     assert len(parsed["education"]) == 1
     assert parsed["education"][0]["gpa"] == "3.9/4.0"
+
+
+@pytest.mark.asyncio
+async def test_parse_resume_handles_two_column_pdf_and_letter_spaced_headings(client, auth_headers):
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+    # Full-width header
+    page.insert_textbox(
+        fitz.Rect(36, 30, 560, 95),
+        "Rahul Kate\nrahul@example.com | +91 9325484464 | Pune, India\nhttps://github.com/rahulkate173 | https://www.linkedin.com/in/rahulkate",
+    )
+    # Left column: Education + Skills
+    page.insert_textbox(
+        fitz.Rect(36, 120, 250, 420),
+        "E D U C A T I O N\nPune Institute of Computer Technology\nB.E. in Computer Engineering\n08/2021 - 05/2025\nCGPA: 9.2/10\n",
+    )
+    page.insert_textbox(
+        fitz.Rect(36, 430, 250, 650),
+        "T E C H N I C A L   S K I L L S\nLanguages: Python, TypeScript\nFrameworks: FastAPI, React, Docker\n",
+    )
+    # Right column: Experience + Projects
+    page.insert_textbox(
+        fitz.Rect(290, 120, 560, 420),
+        "1. Work Experience\nAcme Labs\nSoftware Engineer Intern | 06/2024 - 08/2024\n- Built REST APIs with FastAPI and MongoDB\n",
+    )
+    page.insert_textbox(
+        fitz.Rect(290, 430, 560, 680),
+        "2. Personal Projects\nAI Resume Builder | Python, React\n- Extracted structured profile data from PDFs\n",
+    )
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    resp = await client.post(
+        "/api/v1/profiles/parse-resume",
+        headers=auth_headers,
+        files={"file": ("two_col_resume.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert resp.status_code == 200
+    parsed = resp.json()["parsed"]
+    assert parsed["full_name"] == "Rahul Kate"
+    assert len(parsed["education"]) == 1
+    assert parsed["education"][0]["institution"] == "Pune Institute of Computer Technology"
+    assert parsed["education"][0]["gpa"] == "9.2/10"
+    assert len(parsed["experience"]) == 1
+    assert parsed["experience"][0]["company"] == "Acme Labs"
+    assert parsed["experience"][0]["role"] == "Software Engineer Intern"
+    assert parsed["experience"][0]["duration"] == "06/2024 - 08/2024"
+    assert len(parsed["projects"]) == 1
+    assert parsed["projects"][0]["name"] == "AI Resume Builder"
+    assert "FastAPI" in parsed["skills"]
+    assert "Python" in parsed["languages"]

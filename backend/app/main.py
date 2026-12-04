@@ -80,6 +80,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 # ── Health check ──────────────────────────────────────────────────────────────
 
+@app.get("/health", tags=["health"], include_in_schema=False)
 @app.get("/api/v1/health", tags=["health"])
 async def health():
     db_ok = await ping()

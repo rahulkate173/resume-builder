@@ -20,6 +20,7 @@ from app.services.resume_parser_service import (
     parse_resume_text_to_profile,
     parse_resume_text_to_profile_ai,
 )
+from app.services.secrets_service import use_user_groq_context
 
 router   = APIRouter(prefix="/api/v1/profiles", tags=["profiles"])
 
@@ -168,15 +169,29 @@ async def parse_resume_upload(
             detail="Could not extract readable text from the file. Please try a text-selectable PDF.",
         )
 
-    if use_groq and not get_settings().groq_api_key:
-        raise HTTPException(
-            status_code=400,
-            detail="use_groq=true but GROQ_API_KEY is not configured on the server.",
-        )
+    async with use_user_groq_context(current_user["sub"]) as groq_ctx:
+        if use_groq:
+            if groq_ctx.source == "user_secret":
+                if groq_ctx.is_blocked:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=groq_ctx.block_reason
+                        or "Your Groq API key is blocked or quota is exhausted. Update your API key in Secrets.",
+                    )
+                if not groq_ctx.api_key:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="use_groq=true but GROQ_API_KEY is not configured in Secrets or on the server.",
+                    )
+            elif not getattr(get_settings(), "groq_api_key", None):
+                raise HTTPException(
+                    status_code=400,
+                    detail="use_groq=true but GROQ_API_KEY is not configured on the server.",
+                )
 
-    parsed, blank_fields, parser = await parse_resume_text_to_profile_ai(
-        text, links=links, prefer_groq=use_groq
-    )
+        parsed, blank_fields, parser = await parse_resume_text_to_profile_ai(
+            text, links=links, prefer_groq=use_groq
+        )
     saved_profile = None
 
     if apply:

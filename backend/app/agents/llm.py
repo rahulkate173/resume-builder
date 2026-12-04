@@ -220,14 +220,22 @@ def build_groq_chat_model(
     effective_model = model or get_active_groq_model()
     from langchain_groq import ChatGroq
 
+    base_url = str(getattr(settings, "groq_base_url", "https://api.groq.com")).strip().rstrip("/")
+    if base_url.lower().endswith("/openai/v1"):
+        base_url = base_url[: -len("/openai/v1")]
+    extra: dict = {}
+    if "qwen" in effective_model.lower():
+        extra["model_kwargs"] = {"reasoning_effort": "none"}
+
     return ChatGroq(
         groq_api_key=effective_key,
         model_name=effective_model,
-        base_url=settings.groq_base_url,
+        base_url=base_url or "https://api.groq.com",
         temperature=temperature,
         max_tokens=max_tokens,
         retries=2,
         timeout=settings.groq_timeout_seconds,
+        **extra,
     )
 
 

@@ -156,11 +156,11 @@ async def test_agent_groq_valid_json_maps_to_profile(monkeypatch):
     assert result.parsed["experience"][0]["role"] == "Software Engineer"
     assert result.parsed["projects"][0]["name"] == "Resume Builder"
 
-    # Confirm ChatGroq was constructed with the configured key / model / base URL.
+    # Confirm ChatGroq was constructed with the configured key / model / normalized base URL.
     kw = captured["inst"].capture_kwargs
     assert kw["groq_api_key"] == "test-groq-key"
     assert kw["model_name"] == "meta-llama/llama-prompt-guard-2-86m"
-    assert kw["base_url"] == "https://api.groq.com/openai/v1"
+    assert kw["base_url"] == "https://api.groq.com"
 
 
 # ── Agent: Groq raises -> deterministic fallback ──────────────────────
@@ -390,6 +390,98 @@ async def test_parse_resume_endpoint_use_groq_with_key_mocks_grok_path(
     assert body["parser"] == "groq:meta-llama/llama-prompt-guard-2-86m"
     assert body["parsed"]["full_name"] == "Groq User"
     assert body["parsed"]["email"] == "groq@example.com"
+
+
+@pytest.mark.asyncio
+@requires_groq
+async def test_parse_resume_endpoint_uses_user_groq_secret_and_model(
+    client, auth_headers, monkeypatch
+):
+    monkeypatch.setattr(
+        "app.routers.profiles.get_settings",
+        lambda: SimpleNamespace(groq_api_key=None),
+    )
+
+    secret_resp = await client.put(
+        "/api/v1/secrets/groq",
+        headers=auth_headers,
+        json={
+            "api_key": "gsk_user_secret_key_12345",
+            "model": "llama-3.1-8b-instant",
+        },
+    )
+    assert secret_resp.status_code == 200
+
+    captured: dict = {}
+    monkeypatch.setattr(
+        "langchain_groq.ChatGroq",
+        lambda *a, **k: captured.setdefault("inst", _FakeChatGroq(*a, **k)),
+    )
+
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((50, 50), _SAMPLE_TEXT)
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    resp = await client.post(
+        "/api/v1/profiles/parse-resume?use_groq=true",
+        headers=auth_headers,
+        files={"file": ("resume.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["parser"] == "groq:llama-3.1-8b-instant"
+    kw = captured["inst"].capture_kwargs
+    assert kw["groq_api_key"] == "gsk_user_secret_key_12345"
+    assert kw["model_name"] == "llama-3.1-8b-instant"
+
+
+def test_extract_json_strips_think_tags_with_braces():
+    raw = (
+        "<think>Thinking about schema {full_name, education} before answering...</think>\n"
+        '{"full_name": "Rahul Kate", "skills": ["Python"]}'
+    )
+    data = _extract_json(raw)
+    assert data["full_name"] == "Rahul Kate"
+    assert data["skills"] == ["Python"]
+
+
+@pytest.mark.asyncio
+@requires_groq
+async def test_agent_falls_back_to_generative_groq_model_and_merges_missing(monkeypatch):
+    seen_models: list[str] = []
+
+    class _FallbackChat:
+        def __init__(self, *args, **kwargs):
+            self.model_name = kwargs.get("model_name", "")
+            seen_models.append(self.model_name)
+
+        async def ainvoke(self, messages):
+            if self.model_name == "qwen/qwen3.8-27b":
+                raise RuntimeError("model unavailable")
+            # Return partial JSON missing skills & experience; deterministic parser should fill them
+            return _FakeMessage('{"full_name": "Rahul Kate", "email": "rahul@example.com"}')
+
+    monkeypatch.setattr("langchain_groq.ChatGroq", lambda *a, **k: _FallbackChat(*a, **k))
+
+    settings = SimpleNamespace(
+        groq_api_key="test-groq-key",
+        groq_agent_model="qwen/qwen3.8-27b",
+        groq_base_url="https://api.groq.com/openai/v1",
+        groq_timeout_seconds=30.0,
+    )
+    agent = GroqPdfParserAgent(settings=settings)
+    result = await agent.parse(_SAMPLE_TEXT, links=[])
+
+    assert seen_models[0] == "qwen/qwen3.8-27b"
+    assert result.source == "groq:llama-3.3-70b-versatile"
+    assert result.parsed["full_name"] == "Rahul Kate"
+    assert "Python" in result.parsed["skills"]
+    assert len(result.parsed["experience"]) == 1
+    assert len(result.parsed["projects"]) == 1
 
 
 # ── /agents/models exposes groq_parser ────────────────────────────────

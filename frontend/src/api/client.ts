@@ -66,7 +66,11 @@ export const profileApi = {
   parseResume: (file: File, apply = false, useGroq = false) => {
     const form = new FormData()
     form.append('file', file)
-    return api.post(`/profiles/parse-resume${apply ? '?apply=true' : ''}&use_groq=${useGroq}`, form, {
+    const params = new URLSearchParams()
+    if (apply) params.set('apply', 'true')
+    if (useGroq) params.set('use_groq', 'true')
+    const query = params.toString()
+    return api.post(`/profiles/parse-resume${query ? `?${query}` : ''}`, form, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 60_000,
     })

@@ -65,6 +65,7 @@ export default function Profile() {
   const [uploading, setUploading] = useState(false)
   const [useGroq, setUseGroq]     = useState(false)
   const [blankFields, setBlankFields] = useState<string[] | null>(null)
+  const [parserUsed, setParserUsed] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const applyProfileData = (data: Record<string, any>) => {
@@ -211,6 +212,7 @@ export default function Profile() {
       applyProfileData(nextProfile)
       markClean()
       setBlankFields(Array.isArray(data.blank_fields) ? data.blank_fields : [])
+      setParserUsed(typeof data.parser === 'string' ? data.parser : null)
       toast.success('Old resume imported and saved to your profile! Any missing fields are blank for manual entry.')
     } catch (error: unknown) {
       const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
@@ -248,13 +250,33 @@ export default function Profile() {
             <p className="text-sm text-zinc-500 mt-1">
               Add your details manually or upload an old resume to auto-fill and save your profile. Missing fields stay blank so you can fill them in.
             </p>
-            <label className="flex items-center justify-between p-3 rounded-lg border border-white/10 bg-white/5 text-xs cursor-pointer" onClick={() => setUseGroq(!useGroq)}>
-              <span className="flex items-center gap-2">
+            <div className="mt-3 flex items-center justify-between gap-3 p-3 rounded-lg border border-white/10 bg-white/5 text-xs">
+              <span className="flex items-center gap-2 text-zinc-300">
                 <FileText className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-                <span>Use Groq AI for structuring ({useGroq ? 'qwen/qwen3.8-27b' : 'meta-llama/llama-prompt-guard-2-86m'})</span>
+                <span>
+                  Use Groq AI for structuring{' '}
+                  <span className="text-zinc-500">
+                    ({useGroq ? 'Groq AI enabled' : 'Deterministic Python'})
+                  </span>
+                </span>
               </span>
-              <span className={`w-5 h-2.5 rounded-full transition-colors ${useGroq ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
-            </label>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={useGroq}
+                aria-label="Use Groq AI for structuring"
+                onClick={() => setUseGroq(!useGroq)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ${
+                  useGroq ? 'bg-emerald-500' : 'bg-zinc-500'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform duration-200 ${
+                    useGroq ? 'translate-x-5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
           <div>
             <input
@@ -285,6 +307,11 @@ export default function Profile() {
           <div className="card p-4 mb-5 border-emerald-500/30 bg-emerald-500/5 text-xs space-y-1">
             <p className="font-semibold text-white">
               Resume imported directly into your saved profile.
+              {parserUsed && (
+                <span className="ml-2 font-mono text-[11px] font-normal text-zinc-400">
+                  ({parserUsed})
+                </span>
+              )}
             </p>
             {blankFields.length > 0 ? (
               <p className="text-zinc-400">
