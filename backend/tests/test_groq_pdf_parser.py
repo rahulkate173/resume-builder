@@ -11,10 +11,16 @@ the safety net whenever Groq is unavailable or returns invalid output.
 
 from __future__ import annotations
 
+import importlib.util
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
+_HAS_GROQ = importlib.util.find_spec("langchain_groq") is not None
+requires_groq = pytest.mark.skipif(
+    not _HAS_GROQ, reason="langchain-groq is not installed"
+)
 
 from app.agents.pdf_parser_agent import (
     GroqPdfParserAgent,
@@ -127,9 +133,13 @@ async def test_agent_without_api_key_uses_deterministic_parser():
 
 
 @pytest.mark.asyncio
+@requires_groq
 async def test_agent_groq_valid_json_maps_to_profile(monkeypatch):
-    fake_chat = _FakeChatGroq()
-    monkeypatch.setattr("langchain_groq.ChatGroq", lambda *a, **k: fake_chat)
+    captured: dict = {}
+    monkeypatch.setattr(
+        "langchain_groq.ChatGroq",
+        lambda *a, **k: captured.setdefault("inst", _FakeChatGroq(*a, **k)),
+    )
 
     agent = GroqPdfParserAgent(settings=_make_settings())
     result = await agent.parse(_SAMPLE_TEXT, links=["https://github.com/rahulkate173"])
@@ -147,7 +157,7 @@ async def test_agent_groq_valid_json_maps_to_profile(monkeypatch):
     assert result.parsed["projects"][0]["name"] == "Resume Builder"
 
     # Confirm ChatGroq was constructed with the configured key / model / base URL.
-    kw = fake_chat.capture_kwargs
+    kw = captured["inst"].capture_kwargs
     assert kw["groq_api_key"] == "test-groq-key"
     assert kw["model_name"] == "meta-llama/llama-prompt-guard-2-86m"
     assert kw["base_url"] == "https://api.groq.com/openai/v1"
@@ -157,6 +167,7 @@ async def test_agent_groq_valid_json_maps_to_profile(monkeypatch):
 
 
 @pytest.mark.asyncio
+@requires_groq
 async def test_agent_groq_error_falls_back_to_deterministic(monkeypatch):
     class _FailingChat:
         def __init__(self, *args, **kwargs):
@@ -179,6 +190,7 @@ async def test_agent_groq_error_falls_back_to_deterministic(monkeypatch):
 
 
 @pytest.mark.asyncio
+@requires_groq
 async def test_agent_groq_bad_json_falls_back_to_deterministic(monkeypatch):
     class _BadJsonChat:
         def __init__(self, *args, **kwargs):
@@ -218,11 +230,17 @@ def test_extract_json_no_block_raises():
 
 
 @pytest.mark.asyncio
+@requires_groq
 async def test_parse_pdf_to_profile_with_groq_wrapper_returns_source(monkeypatch):
-    fake_chat = _FakeChatGroq()
-    monkeypatch.setattr("langchain_groq.ChatGroq", lambda *a, **k: fake_chat)
+    captured: dict = {}
+    monkeypatch.setattr(
+        "langchain_groq.ChatGroq",
+        lambda *a, **k: captured.setdefault("inst", _FakeChatGroq(*a, **k)),
+    )
 
-    parsed, blanks, source = await parse_pdf_to_profile_with_groq(_SAMPLE_TEXT, links=[])
+    parsed, blanks, source = await parse_pdf_to_profile_with_groq(
+        _SAMPLE_TEXT, links=[], settings=_make_settings()
+    )
     assert source == "groq:meta-llama/llama-prompt-guard-2-86m"
     assert parsed["full_name"] == "Rahul Kate"
     assert isinstance(blanks, list)
@@ -302,7 +320,9 @@ async def test_parse_resume_endpoint_default_is_deterministic(client, auth_heade
 
 
 @pytest.mark.asyncio
-async def test_parse_resume_endpoint_use_groq_without_key_returns_400(client, auth_headers):
+async def test_parse_resume_endpoint_use_groq_without_key_returns_400(
+    client, auth_headers, monkeypatch
+):
     import fitz
 
     doc = fitz.open()
@@ -310,6 +330,12 @@ async def test_parse_resume_endpoint_use_groq_without_key_returns_400(client, au
     page.insert_text((50, 50), _SAMPLE_TEXT)
     pdf_bytes = doc.tobytes()
     doc.close()
+
+    # No Groq key configured -> must reject use_groq=true with 400
+    monkeypatch.setattr(
+        "app.routers.profiles.get_settings",
+        lambda: SimpleNamespace(groq_api_key=None),
+    )
 
     resp = await client.post(
         "/api/v1/profiles/parse-resume?use_groq=true",
@@ -373,6 +399,7 @@ async def test_parse_resume_endpoint_use_groq_with_key_mocks_grok_path(
 async def test_agents_models_includes_groq_parser(client, auth_headers, monkeypatch):
     fake_settings = SimpleNamespace(
         groq_agent_model="meta-llama/llama-prompt-guard-2-86m",
+        gemini_model="gemini-3.5-flash",
         has_groq=True,
     )
     monkeypatch.setattr("app.routers.agents.settings", fake_settings)
