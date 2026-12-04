@@ -17,6 +17,7 @@ SecretStatus = Literal["not_configured", "active", "blocked"]
 class GeminiSecretUpsertRequest(BaseModel):
     api_key: str = Field(..., min_length=10, max_length=256)
     label: str = Field(default="Primary Gemini Key", min_length=1, max_length=60)
+    model: Optional[str] = Field(default=None, min_length=1, max_length=100)
     free_tier_token_limit: int = Field(default=250_000, ge=100, le=100_000_000)
 
     @field_validator("api_key")
@@ -35,10 +36,16 @@ class GeminiSecretUpsertRequest(BaseModel):
         cleaned = value.strip()
         return cleaned or "Primary Gemini Key"
 
+    @field_validator("model")
+    @classmethod
+    def strip_model(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip() if value else None
+
 
 class GeminiSecretPatchRequest(BaseModel):
     api_key: Optional[str] = Field(default=None, min_length=10, max_length=256)
     label: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    model: Optional[str] = Field(default=None, min_length=1, max_length=100)
     free_tier_token_limit: Optional[int] = Field(default=None, ge=100, le=100_000_000)
 
     @field_validator("api_key")
@@ -61,6 +68,11 @@ class GeminiSecretPatchRequest(BaseModel):
         cleaned = value.strip()
         return cleaned or "Primary Gemini Key"
 
+    @field_validator("model")
+    @classmethod
+    def strip_optional_model(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip() if value else None
+
 
 class GeminiSecretStatusResponse(BaseModel):
     has_key: bool = False
@@ -74,6 +86,81 @@ class GeminiSecretStatusResponse(BaseModel):
     free_tier_token_limit: int = 250_000
     tokens_consumed_current_key: int = 0
     requests_current_key: int = 0
+    model: str = ""
+    server_fallback_available: bool = False
+    updated_at: Optional[datetime] = None
+
+
+# ── Groq secrets ──────────────────────────────────────────────────────────────
+
+
+class GroqSecretUpsertRequest(BaseModel):
+    api_key: str = Field(..., min_length=10, max_length=256)
+    label: str = Field(default="Primary Groq Key", min_length=1, max_length=60)
+    model: Optional[str] = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("api_key")
+    @classmethod
+    def strip_api_key(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("Groq API key must be at least 10 characters.")
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Groq API key must not contain whitespace.")
+        return cleaned
+
+    @field_validator("label")
+    @classmethod
+    def strip_label(cls, value: str) -> str:
+        cleaned = value.strip()
+        return cleaned or "Primary Groq Key"
+
+    @field_validator("model")
+    @classmethod
+    def strip_model(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip() if value else None
+
+
+class GroqSecretPatchRequest(BaseModel):
+    api_key: Optional[str] = Field(default=None, min_length=10, max_length=256)
+    label: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    model: Optional[str] = Field(default=None, min_length=1, max_length=100)
+
+    @field_validator("api_key")
+    @classmethod
+    def strip_optional_api_key(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("Groq API key must be at least 10 characters.")
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Groq API key must not contain whitespace.")
+        return cleaned
+
+    @field_validator("label")
+    @classmethod
+    def strip_optional_label(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or "Primary Groq Key"
+
+    @field_validator("model")
+    @classmethod
+    def strip_optional_model(cls, value: Optional[str]) -> Optional[str]:
+        return value.strip() if value else None
+
+
+class GroqSecretStatusResponse(BaseModel):
+    has_key: bool = False
+    masked_key: str = ""
+    key_fingerprint: str = ""
+    label: str = ""
+    status: SecretStatus = "not_configured"
+    blocked_at: Optional[datetime] = None
+    block_reason: Optional[str] = None
+    block_count: int = 0
     model: str = ""
     server_fallback_available: bool = False
     updated_at: Optional[datetime] = None

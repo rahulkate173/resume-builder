@@ -18,12 +18,31 @@ import toast from 'react-hot-toast'
 import {
   secretsApi,
   type GeminiSecretStatus,
+  type GroqSecretStatus,
   type ObservabilityData,
 } from '@/api/client'
 import ObservabilityCharts from '@/components/secrets/ObservabilityCharts'
 
+// Model options offered to the user. The persisted value (if any) is read from
+// the backend secret status and pre-selected in each dropdown.
+const GEMINI_MODELS: string[] = [
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.0-flash',
+  'gemini-3.6-flash',
+]
+
+const GROQ_MODELS: string[] = [
+  'meta-llama/llama-prompt-guard-2-86m',
+  'llama-3.1-8b-instant',
+  'llama-3.1-70b-versatile',
+  'mixtral-8x7b-32768',
+  'gemma2-9b-it',
+]
+
 export default function Secrets() {
   const [secret, setSecret] = useState<GeminiSecretStatus | null>(null)
+  const [groqSecret, setGroqSecret] = useState<GroqSecretStatus | null>(null)
   const [observability, setObservability] = useState<ObservabilityData | null>(null)
   const [scope, setScope] = useState<'all' | 'current'>('all')
   const [loading, setLoading] = useState(true)
@@ -31,10 +50,33 @@ export default function Secrets() {
   const [saving, setSaving] = useState(false)
   const [editing, setEditing] = useState(false)
 
+  // Groq key state
+  const [groqSaving, setGroqSaving] = useState(false)
+  const [groqEditing, setGroqEditing] = useState(false)
+  const [groqApiKeyInput, setGroqApiKeyInput] = useState('')
+  const [groqLabelInput, setGroqLabelInput] = useState('Primary Groq Key')
+  const [groqShowKey, setGroqShowKey] = useState(false)
+
+  // Model selection state (defaulted from backend on load)
+  const [geminiModel, setGeminiModel] = useState<string>('')
+  const [groqModel, setGroqModel] = useState<string>('')
+
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [labelInput, setLabelInput] = useState('Primary Gemini Key')
   const [limitInput, setLimitInput] = useState('250000')
   const [showKey, setShowKey] = useState(false)
+
+  const loadGroq = useCallback(async () => {
+    try {
+      const groqRes = await secretsApi.getGroq()
+      setGroqSecret(groqRes.data)
+      setGroqModel(groqRes.data.model || GROQ_MODELS[0])
+    } catch {
+      // Groq key not configured yet (or endpoint unavailable); leave as empty.
+      setGroqSecret(null)
+      setGroqModel(GROQ_MODELS[0])
+    }
+  }, [])
 
   const loadData = useCallback(async (selectedScope = scope) => {
     setObsLoading(true)
@@ -45,6 +87,7 @@ export default function Secrets() {
       ])
       setSecret(secretRes.data)
       setObservability(obsRes.data)
+      setGeminiModel(secretRes.data.model || GEMINI_MODELS[0])
       if (secretRes.data.has_key) {
         setLabelInput(secretRes.data.label || 'Primary Gemini Key')
         setLimitInput(String(secretRes.data.free_tier_token_limit || 250000))
@@ -57,11 +100,33 @@ export default function Secrets() {
       setLoading(false)
       setObsLoading(false)
     }
+    // Groq is fetched independently so a missing Groq key/endpoint never blocks Gemini.
+    await loadGroq()
   }, [scope])
 
   useEffect(() => {
     void loadData(scope)
   }, [scope])
+
+  // ── Gemini model selection ──────────────────────────────────────────────
+
+  const handleGeminiModelChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const model = e.target.value
+    setGeminiModel(model)
+    setSaving(true)
+    try {
+      await secretsApi.updateGemini({ model })
+      toast.success('Gemini model updated')
+      await loadData(scope)
+    } catch (error: unknown) {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Failed to update Gemini model.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // ── Gemini key CRUD ─────────────────────────────────────────────────────
 
   const handleSaveKey = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -84,6 +149,7 @@ export default function Secrets() {
         resp = await secretsApi.saveGemini({
           api_key: trimmedKey,
           label: labelInput.trim() || 'Primary Gemini Key',
+          model: geminiModel || undefined,
           free_tier_token_limit: parsedLimit,
         })
         toast.success(
@@ -94,11 +160,13 @@ export default function Secrets() {
       } else {
         resp = await secretsApi.updateGemini({
           label: labelInput.trim() || 'Primary Gemini Key',
+          model: geminiModel || undefined,
           free_tier_token_limit: parsedLimit,
         })
         toast.success('Key settings updated.')
       }
       setSecret(resp.data)
+      setGeminiModel(resp.data.model || geminiModel)
       setApiKeyInput('')
       setShowKey(false)
       setEditing(false)
@@ -141,6 +209,88 @@ export default function Secrets() {
     }
   }
 
+  // ── Groq key CRUD ───────────────────────────────────────────────────────
+
+  const handleGroqModelChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const model = e.target.value
+    setGroqModel(model)
+    setGroqSaving(true)
+    try {
+      await secretsApi.updateGroq({ model })
+      toast.success('Groq model updated')
+      await loadGroq()
+    } catch (error: unknown) {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Failed to update Groq model.')
+    } finally {
+      setGroqSaving(false)
+    }
+  }
+
+  const handleSaveGroqKey = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmedKey = groqApiKeyInput.trim()
+
+    if (!groqSecret?.has_key && trimmedKey.length < 10) {
+      toast.error('Enter a valid Groq API key (at least 10 characters).')
+      return
+    }
+    if (trimmedKey && trimmedKey.length < 10) {
+      toast.error('New Groq API key must be at least 10 characters.')
+      return
+    }
+
+    setGroqSaving(true)
+    try {
+      let resp
+      if (trimmedKey) {
+        resp = await secretsApi.saveGroq({
+          api_key: trimmedKey,
+          label: groqLabelInput.trim() || 'Primary Groq Key',
+          model: groqModel || undefined,
+        })
+        toast.success(
+          groqSecret?.has_key
+            ? 'New Groq API key saved! Ready to run again.'
+            : 'Groq API key saved and active for the PDF parser agent.'
+        )
+      } else {
+        resp = await secretsApi.updateGroq({
+          label: groqLabelInput.trim() || 'Primary Groq Key',
+          model: groqModel || undefined,
+        })
+        toast.success('Groq key settings updated.')
+      }
+      setGroqSecret(resp.data)
+      setGroqModel(resp.data.model || groqModel)
+      setGroqApiKeyInput('')
+      setGroqShowKey(false)
+      setGroqEditing(false)
+      await loadGroq()
+    } catch (error: unknown) {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Could not save Groq API key.')
+    } finally {
+      setGroqSaving(false)
+    }
+  }
+
+  const handleDeleteGroq = async () => {
+    if (!confirm('Remove your saved Groq API key?')) return
+    setGroqSaving(true)
+    try {
+      await secretsApi.deleteGroq()
+      setGroqApiKeyInput('')
+      setGroqEditing(true)
+      toast.success('Groq API key removed.')
+      await loadGroq()
+    } catch {
+      toast.error('Failed to remove Groq API key.')
+    } finally {
+      setGroqSaving(false)
+    }
+  }
+
   if (loading) {
     return (
       <div className="app-page flex items-center justify-center">
@@ -150,6 +300,7 @@ export default function Secrets() {
   }
 
   const isBlocked = secret?.status === 'blocked'
+  const groqIsBlocked = groqSecret?.status === 'blocked'
 
   return (
     <main className="app-page px-4 py-8">
@@ -163,17 +314,25 @@ export default function Secrets() {
             <span className="dashboard-kicker">MODEL CREDENTIALS</span>
             <h1 className="text-2xl font-bold text-white mt-1">Secrets</h1>
             <p className="text-sm text-zinc-500 mt-1">
-              Add your personal Gemini API key to power all AI agents. When one free-tier key runs out or gets blocked, edit it with a new key and start again.
+              Add your personal Gemini / Groq API keys to power the AI agents. When a free-tier key
+              runs out or gets blocked, edit it with a new key and start again.
             </p>
           </div>
-          {secret?.model && (
-            <span className="badge bg-white/5 text-zinc-300 border border-[#27272A] px-3 py-1">
-              Model: {secret.model}
-            </span>
-          )}
+          <div className="flex flex-wrap gap-3">
+            {secret?.model && (
+              <span className="badge bg-white/5 text-zinc-300 border border-[#27272A] px-3 py-1">
+                Gemini: {secret.model}
+              </span>
+            )}
+            {groqSecret?.model && (
+              <span className="badge bg-white/5 text-zinc-300 border border-[#27272A] px-3 py-1">
+                Groq: {groqSecret.model}
+              </span>
+            )}
+          </div>
         </div>
 
-        {/* Blocked / Free Tier Over Alert */}
+        {/* Blocked / Free Tier Over Alert (Gemini) */}
         {isBlocked && (
           <div className="card p-4 mb-5 border-red-500/40 bg-red-500/10 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -209,7 +368,34 @@ export default function Secrets() {
           </div>
         )}
 
-        {/* API Key Management Card */}
+        {/* Blocked alert (Groq) */}
+        {groqIsBlocked && groqSecret?.has_key && (
+          <div className="card p-4 mb-5 border-red-500/40 bg-red-500/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-red-400 flex-shrink-0 mt-0.5" />
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Current Groq API key is blocked
+                </h2>
+                <p className="text-xs text-red-300 mt-0.5">
+                  {groqSecret.block_reason || 'Groq API key rejected.'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setGroqEditing(true)}
+                className="btn-primary text-xs py-2 px-3"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Replace API Key
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Gemini API Key Management Card */}
         <section className="card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -224,29 +410,46 @@ export default function Secrets() {
               </div>
             </div>
 
-            {secret?.has_key && !editing && (
-              <div className="flex items-center gap-2">
-                <button
-                  id="edit-gemini-key-btn"
-                  type="button"
-                  onClick={() => setEditing(true)}
-                  className="btn-secondary text-xs py-2 px-3"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  Edit / Replace Key
-                </button>
-                <button
-                  id="delete-gemini-key-btn"
-                  type="button"
-                  onClick={handleDelete}
-                  disabled={saving}
-                  className="btn-ghost text-xs py-2 px-3 text-red-400 hover:text-red-300"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Remove
-                </button>
-              </div>
-            )}
+            <div className="flex items-center gap-3">
+              <label className="label text-xs">Model</label>
+              <select
+                id="gemini-model-select"
+                value={geminiModel || (secret?.model || GEMINI_MODELS[0])}
+                onChange={handleGeminiModelChange}
+                disabled={saving}
+                className="input font-mono text-xs"
+              >
+                {GEMINI_MODELS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+
+              {secret?.has_key && !editing && (
+                <>
+                  <button
+                    id="edit-gemini-key-btn"
+                    type="button"
+                    onClick={() => setEditing(true)}
+                    className="btn-secondary text-xs py-2 px-3"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit / Replace Key
+                  </button>
+                  <button
+                    id="delete-gemini-key-btn"
+                    type="button"
+                    onClick={handleDelete}
+                    disabled={saving}
+                    className="btn-ghost text-xs py-2 px-3 text-red-400 hover:text-red-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Saved Key Summary */}
@@ -361,6 +564,167 @@ export default function Secrets() {
                   <span className="text-xs text-zinc-500 ml-2">
                     Server fallback key is present, or add your own key above to override it.
                   </span>
+                )}
+              </div>
+            </form>
+          )}
+        </section>
+
+        {/* Groq API Key Management Card */}
+        <section className="card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-white/5 border border-[#27272A] flex items-center justify-center">
+                <KeyRound className="w-4 h-4 text-white" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-white">Groq API Key</h2>
+                <p className="text-xs text-zinc-500">
+                  Stored encrypted per account and used by the Resume Parser agent to structure parsed PDF data into your profile.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <label className="label text-xs">Model</label>
+              <select
+                id="groq-model-select"
+                value={groqModel || (groqSecret?.model || GROQ_MODELS[0])}
+                onChange={handleGroqModelChange}
+                disabled={groqSaving}
+                className="input font-mono text-xs"
+              >
+                {GROQ_MODELS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+
+              {groqSecret?.has_key && !groqEditing && (
+                <>
+                  <button
+                    id="edit-groq-key-btn"
+                    type="button"
+                    onClick={() => setGroqEditing(true)}
+                    className="btn-secondary text-xs py-2 px-3"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit / Replace Key
+                  </button>
+                  <button
+                    id="delete-groq-key-btn"
+                    type="button"
+                    onClick={handleDeleteGroq}
+                    disabled={groqSaving}
+                    className="btn-ghost text-xs py-2 px-3 text-red-400 hover:text-red-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Saved Key Summary */}
+          {groqSecret?.has_key && !groqEditing && (
+            <div className="p-4 rounded-xl border border-[#27272A] bg-[#09090B] flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-white">{groqSecret.label}</span>
+                  {groqSecret.status === 'active' ? (
+                    <span className="badge badge-score-high">
+                      <CheckCircle2 className="w-3 h-3" /> Active
+                    </span>
+                  ) : (
+                    <span className="badge badge-score-low">Blocked / Over</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-zinc-400">
+                  <span>Key: {groqSecret.masked_key}</span>
+                  <span>ID: {groqSecret.key_fingerprint}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-emerald-400">
+                <ShieldCheck className="w-4 h-4" />
+                <span>Encrypted at rest</span>
+              </div>
+            </div>
+          )}
+
+          {/* Add / Edit Key Form */}
+          {(!groqSecret?.has_key || groqEditing) && (
+            <form onSubmit={handleSaveGroqKey} className="space-y-4 pt-2 border-t border-[#27272A]">
+              <div>
+                <label htmlFor="groq-api-key-input" className="label">
+                  {groqSecret?.has_key
+                    ? 'New Groq API Key (leave blank to keep existing key)'
+                    : 'Groq API Key'}
+                </label>
+                <div className="relative">
+                  <input
+                    id="groq-api-key-input"
+                    type={groqShowKey ? 'text' : 'password'}
+                    className="input pr-10 font-mono"
+                    placeholder={
+                      groqSecret?.has_key
+                        ? `Current: ${groqSecret.masked_key} — paste new key to rotate`
+                        : 'gsk_...'
+                    }
+                    value={groqApiKeyInput}
+                    onChange={(e) => setGroqApiKeyInput(e.target.value)}
+                    autoComplete="off"
+                    required={!groqSecret?.has_key}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setGroqShowKey((s) => !s)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white p-1"
+                    aria-label={groqShowKey ? 'Hide API key' : 'Show API key'}
+                  >
+                    {groqShowKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="groq-key-label-input" className="label">Key Label</label>
+                  <input
+                    id="groq-key-label-input"
+                    type="text"
+                    className="input"
+                    placeholder="e.g. Free Tier Key #1"
+                    value={groqLabelInput}
+                    onChange={(e) => setGroqLabelInput(e.target.value)}
+                    maxLength={60}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  id="save-groq-key-btn"
+                  type="submit"
+                  disabled={groqSaving}
+                  className="btn-primary text-xs"
+                >
+                  {groqSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  {groqSecret?.has_key ? 'Save Changes & Start Again' : 'Save Groq API Key'}
+                </button>
+                {groqSecret?.has_key && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGroqEditing(false)
+                      setGroqApiKeyInput('')
+                      setGroqShowKey(false)
+                    }}
+                    className="btn-ghost text-xs"
+                  >
+                    Cancel
+                  </button>
                 )}
               </div>
             </form>

@@ -197,6 +197,20 @@ LangSmith traces are sent only when tracing is enabled and a valid API key is se
 | `GET`  | `/api/v1/profiles/me` | Get/auto-create profile |
 | `PUT`  | `/api/v1/profiles/me` | Update profile fields |
 
+### Secrets
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET`  | `/api/v1/secrets/gemini` | Get Gemini API key status + selected model |
+| `PUT`  | `/api/v1/secrets/gemini` | Save/replace Gemini API key, label, model, and token budget |
+| `PATCH`| `/api/v1/secrets/gemini` | Partially update Gemini key/label/model/budget |
+| `POST` | `/api/v1/secrets/gemini/reactivate` | Retry a blocked Gemini key |
+| `DELETE` | `/api/v1/secrets/gemini` | Remove the Gemini API key |
+| `GET`  | `/api/v1/secrets/groq` | Get Groq API key status + selected model |
+| `PUT`  | `/api/v1/secrets/groq` | Save/replace Groq API key, label, and model |
+| `PATCH`| `/api/v1/secrets/groq` | Partially update Groq key/label/model |
+| `DELETE` | `/api/v1/secrets/groq` | Remove the Groq API key |
+| `GET`  | `/api/v1/secrets/observability` | Token consumption, block events, and key rotation |
+
 ### Resumes
 | Method | Endpoint | Description |
 |---|---|---|

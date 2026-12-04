@@ -159,6 +159,21 @@ describe('Navbar & Secrets page', () => {
 
     const getGeminiSpy = vi.spyOn(secretsApi, 'getGemini').mockResolvedValue({ data: blockedSecret } as any)
     vi.spyOn(secretsApi, 'getObservability').mockResolvedValue({ data: obsData } as any)
+    vi.spyOn(secretsApi, 'getGroq').mockResolvedValue({
+      data: {
+        has_key: false,
+        masked_key: '',
+        key_fingerprint: '',
+        label: '',
+        status: 'not_configured',
+        blocked_at: null,
+        block_reason: null,
+        block_count: 0,
+        model: 'meta-llama/llama-prompt-guard-2-86m',
+        server_fallback_available: false,
+        updated_at: null,
+      },
+    } as any)
     const saveGeminiSpy = vi.spyOn(secretsApi, 'saveGemini').mockResolvedValue({ data: activeSecret } as any)
 
     render(
@@ -178,7 +193,7 @@ describe('Navbar & Secrets page', () => {
 
     const input = screen.getByLabelText(/New Gemini API Key/i)
     fireEvent.change(input, { target: { value: 'AIzaSyNewRotatedKey2222' } })
-    fireEvent.change(screen.getByLabelText(/Key Label/i), { target: { value: 'Fresh Key #2' } })
+    fireEvent.change(screen.getAllByLabelText(/Key Label/i)[0], { target: { value: 'Fresh Key #2' } })
 
     getGeminiSpy.mockResolvedValue({ data: activeSecret } as any)
     const submitBtn = screen.getByRole('button', { name: /Save Changes & Start Again/i })
@@ -189,6 +204,7 @@ describe('Navbar & Secrets page', () => {
       expect(saveGeminiSpy).toHaveBeenCalledWith({
         api_key: 'AIzaSyNewRotatedKey2222',
         label: 'Fresh Key #2',
+        model: 'gemini-3.5-flash',
         free_tier_token_limit: 1000,
       })
     })
