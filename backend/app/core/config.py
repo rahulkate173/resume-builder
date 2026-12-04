@@ -99,13 +99,14 @@ class Settings(BaseSettings):
     # ── Groq (small PDF parsing agent) ────────────────────────────────────
     # Get a key at: https://console.groq.com
     groq_api_key: Optional[str] = None
-    groq_agent_model: str = "meta-llama/llama-prompt-guard-2-86m"
+    groq_agent_model: str = "qwen/qwen3.8-27b"
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_timeout_seconds: float = 30.0
 
     @property
     def groq_model_options(self) -> list[str]:
         default_options = [
+            "qwen/qwen3.8-27b",
             "meta-llama/llama-prompt-guard-2-86m",
             "llama-3.1-8b-instant",
             "llama-3.1-70b-versatile",
@@ -122,6 +123,12 @@ class Settings(BaseSettings):
     @property
     def has_groq(self) -> bool:
         return bool(self.groq_api_key)
+
+    @field_validator("groq_agent_model", mode="after")
+    @classmethod
+    def _default_groq_agent_model(cls, value: str) -> str:
+        """An empty GROQ_AGENT_MODEL (e.g. from a local .env) falls back to the default."""
+        return value or "meta-llama/llama-prompt-guard-2-86m"
 
     # ── PDF / LaTeX backend ───────────────────────────────────────────────
     latex_backend: str = "latexonline"

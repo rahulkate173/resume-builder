@@ -10,10 +10,13 @@ from typing import Optional
 from app.core.config import get_settings
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
+    GroqKeyBlockedError,
     classify_gemini_error,
     extract_token_usage,
     get_active_gemini_context,
+    get_active_groq_context,
     get_effective_gemini_api_key,
+    get_effective_groq_api_key,
     is_transient_gemini_error,
     record_gemini_usage,
 )
@@ -180,6 +183,169 @@ async def invoke_chat(
         latency_ms=latency_ms,
         agent=agent_name,
         model_name=last_model,
+        block_reason=reason,
+        error_code=error_code,
+    )
+    raise last_exc
+
+
+# ── Groq-backed chat (used by the verification agent) ───────────────────────
+
+_active_groq_model_override: ContextVar[Optional[str]] = ContextVar(
+    "active_groq_model_override", default=None
+)
+
+
+def get_active_groq_model() -> str:
+    """Return the active Groq model ID (override if set, else configured primary)."""
+    override = _active_groq_model_override.get()
+    if override:
+        return override
+    return get_settings().groq_agent_model
+
+
+def build_groq_chat_model(
+    *,
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    api_key: Optional[str] = None,
+    model: Optional[str] = None,
+):
+    """Create a LangChain chat model configured for Groq."""
+    settings = get_settings()
+    effective_key = api_key or get_effective_groq_api_key(settings)
+    if not effective_key:
+        raise RuntimeError("GROQ_API_KEY is not configured.")
+
+    effective_model = model or get_active_groq_model()
+    from langchain_groq import ChatGroq
+
+    return ChatGroq(
+        groq_api_key=effective_key,
+        model_name=effective_model,
+        base_url=settings.groq_base_url,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        retries=2,
+        timeout=settings.groq_timeout_seconds,
+    )
+
+
+async def invoke_groq_chat(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    agent_name: Optional[str] = None,
+) -> str:
+    """
+    Invoke Groq through LangChain with transient-error retries before falling back.
+
+    Uses the active Groq execution context (user secret > server env). The model
+    is the one selected in the Secrets page (groq_agent_model by default).
+    """
+    from langchain_core.messages import HumanMessage, SystemMessage
+    from app.services.secrets_service import (
+        GroqKeyBlockedError,
+        classify_gemini_error,
+        extract_token_usage,
+        get_active_groq_context,
+        is_transient_gemini_error,
+        record_gemini_usage,
+    )
+
+    ctx = get_active_groq_context()
+    if ctx is not None and ctx.source == "user_secret" and ctx.is_blocked:
+        raise GroqKeyBlockedError(
+            ctx.block_reason
+            or "Your Groq API key is blocked or quota is exhausted. Update your API key in Secrets."
+        )
+
+    settings = get_settings()
+    messages = [
+        SystemMessage(content=system_prompt),
+        HumanMessage(content=user_prompt),
+    ]
+
+    started = time.monotonic()
+    last_exc: Optional[Exception] = None
+
+    try:
+        for attempt in range(1, 3):
+            try:
+                response = await build_groq_chat_model(
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    model=ctx.model if ctx else None,
+                ).ainvoke(messages)
+
+                latency_ms = int((time.monotonic() - started) * 1000)
+                if isinstance(response.content, str):
+                    text = response.content
+                else:
+                    text = "".join(
+                        part.get("text", "")
+                        for part in response.content
+                        if isinstance(part, dict)
+                    )
+
+                prompt_tokens, completion_tokens, total_tokens, estimated = (
+                    extract_token_usage(response, f"{system_prompt}\n{user_prompt}", text)
+                )
+                await record_gemini_usage(
+                    status="success",
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                    latency_ms=latency_ms,
+                    agent=agent_name,
+                    model_name=get_active_groq_model(),
+                    estimated=estimated,
+                )
+                return text
+            except Exception as exc:
+                last_exc = exc
+                is_blocked, error_code, reason = classify_gemini_error(exc)
+                if is_blocked:
+                    latency_ms = int((time.monotonic() - started) * 1000)
+                    await record_gemini_usage(
+                        status="blocked",
+                        latency_ms=latency_ms,
+                        agent=agent_name,
+                        model_name=get_active_groq_model(),
+                        block_reason=reason,
+                        error_code=error_code,
+                    )
+                    raise GroqKeyBlockedError(reason) from exc
+
+                if not is_transient_gemini_error(exc):
+                    latency_ms = int((time.monotonic() - started) * 1000)
+                    await record_gemini_usage(
+                        status="error",
+                        latency_ms=latency_ms,
+                        agent=agent_name,
+                        model_name=get_active_groq_model(),
+                        block_reason=reason,
+                        error_code=error_code,
+                    )
+                    raise
+
+                if attempt < 2 and settings.groq_retry_base_delay_seconds > 0:
+                    await asyncio.sleep(
+                        settings.groq_retry_base_delay_seconds * attempt
+                    )
+    finally:
+        pass
+
+    latency_ms = int((time.monotonic() - started) * 1000)
+    assert last_exc is not None
+    _, error_code, reason = classify_gemini_error(last_exc)
+    await record_gemini_usage(
+        status="error",
+        latency_ms=latency_ms,
+        agent=agent_name,
+        model_name=get_active_groq_model(),
         block_reason=reason,
         error_code=error_code,
     )

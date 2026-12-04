@@ -40,6 +40,10 @@ class GeminiKeyBlockedError(RuntimeError):
     """Raised when the user's Gemini API key is blocked or free-tier quota is exhausted."""
 
 
+class GroqKeyBlockedError(RuntimeError):
+    """Raised when the user's Groq API key is blocked or quota is exhausted."""
+
+
 @dataclass
 class GeminiExecutionContext:
     user_id: Optional[str] = None
@@ -47,6 +51,7 @@ class GeminiExecutionContext:
     key_fingerprint: str = ""
     masked_key: str = ""
     key_label: str = ""
+    model: str = ""
     source: Literal["user_secret", "server_env", "none"] = "none"
     is_blocked: bool = False
     block_reason: Optional[str] = None
@@ -154,6 +159,100 @@ async def use_user_gemini_context(user_id: Optional[str]):
         yield ctx
     finally:
         _active_gemini_context.reset(token)
+
+
+# ── Groq execution context ──────────────────────────────────────────────────
+
+_active_groq_context: ContextVar[Optional[GeminiExecutionContext]] = ContextVar(
+    "active_groq_context", default=None
+)
+
+
+def get_active_groq_context() -> Optional[GeminiExecutionContext]:
+    """Return the active Groq execution context (if any)."""
+    return _active_groq_context.get()
+
+
+def has_effective_groq(settings_obj: Any = None) -> bool:
+    """Return True if a per-user secret key OR configured server Groq key is active."""
+    ctx = _active_groq_context.get()
+    if ctx is not None:
+        if ctx.source == "user_secret":
+            return bool(ctx.api_key)
+        if ctx.source == "server_env":
+            if settings_obj is not None and hasattr(settings_obj, "has_groq"):
+                return bool(settings_obj.has_groq)
+            return bool(ctx.api_key)
+        if settings_obj is not None and hasattr(settings_obj, "has_groq"):
+            return bool(settings_obj.has_groq)
+        return False
+
+    effective_settings = settings_obj or get_settings()
+    return bool(getattr(effective_settings, "has_groq", False))
+
+
+def get_effective_groq_api_key(settings_obj: Any = None) -> Optional[str]:
+    """Return the active Groq API key (user secret takes precedence over server env)."""
+    ctx = _active_groq_context.get()
+    if ctx is not None and ctx.api_key:
+        return ctx.api_key
+    effective_settings = settings_obj or get_settings()
+    return getattr(effective_settings, "groq_api_key", None)
+
+
+async def resolve_user_groq_context(user_id: Optional[str]) -> GeminiExecutionContext:
+    """Resolve the active Groq API key for a user from DB, falling back to server env."""
+    settings = get_settings()
+    if user_id:
+        try:
+            db = get_db()
+            doc = await db.user_secrets.find_one({"user_id": user_id})
+            if doc and doc.get("groq_encrypted_key"):
+                try:
+                    raw_key = decrypt_secret(doc["groq_encrypted_key"])
+                except ValueError:
+                    raw_key = ""
+                if raw_key:
+                    return GeminiExecutionContext(
+                        user_id=user_id,
+                        api_key=raw_key,
+                        key_fingerprint=doc.get("groq_key_fingerprint")
+                        or fingerprint_api_key(raw_key),
+                        masked_key=doc.get("groq_masked_key") or mask_api_key(raw_key),
+                        key_label=doc.get("groq_label") or "Primary Groq Key",
+                        model=doc.get("groq_model") or settings.groq_agent_model,
+                        source="user_secret",
+                        is_blocked=doc.get("groq_status") == "blocked",
+                        block_reason=doc.get("groq_block_reason"),
+                    )
+        except RuntimeError:
+            # Database may not be initialized in pure unit tests.
+            pass
+
+    if settings.has_groq and settings.groq_api_key:
+        return GeminiExecutionContext(
+            user_id=user_id,
+            api_key=settings.groq_api_key,
+            key_fingerprint="server-env",
+            masked_key=mask_api_key(settings.groq_api_key),
+            key_label="Server Default Key",
+            model=settings.groq_agent_model,
+            source="server_env",
+            is_blocked=False,
+        )
+
+    return GeminiExecutionContext(user_id=user_id, source="none")
+
+
+@asynccontextmanager
+async def use_user_groq_context(user_id: Optional[str]):
+    """Bind a user's resolved Groq API key to the current async execution context."""
+    ctx = await resolve_user_groq_context(user_id)
+    token = _active_groq_context.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _active_groq_context.reset(token)
 
 
 def extract_token_usage(
