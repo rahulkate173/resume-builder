@@ -23,6 +23,9 @@ from app.models.secret import (
     GeminiSecretPatchRequest,
     GeminiSecretStatusResponse,
     GeminiSecretUpsertRequest,
+    GroqSecretPatchRequest,
+    GroqSecretStatusResponse,
+    GroqSecretUpsertRequest,
     ObservabilityAgentBreakdown,
     ObservabilityKeyHistoryItem,
     ObservabilityResponse,
@@ -355,12 +358,13 @@ async def get_gemini_secret_status(user_id: str) -> GeminiSecretStatusResponse:
     db = get_db()
     settings = get_settings()
     doc = await db.user_secrets.find_one({"user_id": user_id})
+    default_model = (doc or {}).get("model") or settings.gemini_model
     if not doc or not doc.get("encrypted_key"):
         return GeminiSecretStatusResponse(
             has_key=False,
             status="not_configured",
             free_tier_token_limit=DEFAULT_FREE_TIER_TOKEN_LIMIT,
-            model=settings.gemini_model,
+            model=default_model,
             server_fallback_available=settings.has_gemini,
         )
 
@@ -382,7 +386,7 @@ async def get_gemini_secret_status(user_id: str) -> GeminiSecretStatusResponse:
         free_tier_token_limit=int(doc.get("free_tier_token_limit", DEFAULT_FREE_TIER_TOKEN_LIMIT)),
         tokens_consumed_current_key=tokens,
         requests_current_key=requests_count,
-        model=settings.gemini_model,
+        model=doc.get("model") or settings.gemini_model,
         server_fallback_available=settings.has_gemini,
         updated_at=doc.get("updated_at"),
     )
@@ -393,6 +397,7 @@ async def upsert_gemini_secret(
     body: GeminiSecretUpsertRequest,
 ) -> GeminiSecretStatusResponse:
     db = get_db()
+    settings = get_settings()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     fp = fingerprint_api_key(body.api_key)
     masked = mask_api_key(body.api_key)
@@ -407,6 +412,7 @@ async def upsert_gemini_secret(
                 "masked_key": masked,
                 "key_fingerprint": fp,
                 "label": body.label,
+                "model": body.model or settings.gemini_model,
                 "free_tier_token_limit": body.free_tier_token_limit,
                 "status": "active",
                 "blocked_at": None,
@@ -429,7 +435,7 @@ async def patch_gemini_secret(
     existing = await db.user_secrets.find_one({"user_id": user_id})
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
-    if not existing and not body.api_key:
+    if not existing and not body.api_key and body.model is None:
         return None
 
     updates: dict[str, Any] = {"user_id": user_id, "updated_at": now}
@@ -444,11 +450,14 @@ async def patch_gemini_secret(
 
     if body.label is not None:
         updates["label"] = body.label
+    if body.model is not None:
+        updates["model"] = body.model
     if body.free_tier_token_limit is not None:
         updates["free_tier_token_limit"] = body.free_tier_token_limit
 
     if not existing:
         updates.setdefault("label", "Primary Gemini Key")
+        updates.setdefault("model", get_settings().gemini_model)
         updates.setdefault("free_tier_token_limit", DEFAULT_FREE_TIER_TOKEN_LIMIT)
         updates.setdefault("created_at", now)
 
@@ -485,6 +494,149 @@ async def delete_gemini_secret(user_id: str) -> bool:
     db = get_db()
     result = await db.user_secrets.delete_one({"user_id": user_id})
     return result.deleted_count > 0
+
+
+# ── Groq secret CRUD (stored alongside Gemini in the same user_secrets doc) ──
+
+
+async def _default_groq_settings() -> tuple[Any, str]:
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    return settings, settings.groq_agent_model
+
+
+async def get_groq_secret_status(user_id: str) -> GroqSecretStatusResponse:
+    """Return masked status for the current user's Groq API key."""
+    db = get_db()
+    settings, default_model = await _default_groq_settings()
+    doc = await db.user_secrets.find_one({"user_id": user_id})
+    default_model = (doc or {}).get("groq_model") or default_model
+    if not doc or not doc.get("groq_encrypted_key"):
+        return GroqSecretStatusResponse(
+            has_key=False,
+            status="not_configured",
+            model=default_model,
+            server_fallback_available=settings.has_groq,
+        )
+
+    fp = doc.get("groq_key_fingerprint", "")
+    status_value = doc.get("groq_status", "active")
+    if status_value not in ("active", "blocked"):
+        status_value = "active"
+
+    return GroqSecretStatusResponse(
+        has_key=True,
+        masked_key=doc.get("groq_masked_key", ""),
+        key_fingerprint=fp,
+        label=doc.get("groq_label", "Primary Groq Key"),
+        status=status_value,
+        blocked_at=doc.get("groq_blocked_at"),
+        block_reason=doc.get("groq_block_reason"),
+        block_count=int(doc.get("groq_block_count", 0)),
+        model=doc.get("groq_model") or default_model,
+        server_fallback_available=settings.has_groq,
+        updated_at=doc.get("updated_at"),
+    )
+
+
+async def upsert_groq_secret(
+    user_id: str,
+    body: GroqSecretUpsertRequest,
+) -> GroqSecretStatusResponse:
+    """Save or replace the user's Groq API key."""
+    db = get_db()
+    settings, default_model = await _default_groq_settings()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    fp = fingerprint_api_key(body.api_key)
+    masked = mask_api_key(body.api_key)
+    encrypted = encrypt_secret(body.api_key)
+
+    await db.user_secrets.update_one(
+        {"user_id": user_id},
+        {
+            "$set": {
+                "user_id": user_id,
+                "groq_encrypted_key": encrypted,
+                "groq_masked_key": masked,
+                "groq_key_fingerprint": fp,
+                "groq_label": body.label,
+                "groq_model": body.model or default_model,
+                "groq_status": "active",
+                "groq_blocked_at": None,
+                "groq_block_reason": None,
+                "groq_block_count": 0,
+                "updated_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+    return await get_groq_secret_status(user_id)
+
+
+async def patch_groq_secret(
+    user_id: str,
+    body: GroqSecretPatchRequest,
+) -> Optional[GroqSecretStatusResponse]:
+    """Partially update the user's Groq secret (replace key, edit label, or model)."""
+    db = get_db()
+    settings, default_model = await _default_groq_settings()
+    existing = await db.user_secrets.find_one({"user_id": user_id})
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    if not existing and not body.api_key and body.model is None:
+        return None
+
+    updates: dict[str, Any] = {"user_id": user_id, "updated_at": now}
+    if body.api_key is not None:
+        updates["groq_encrypted_key"] = encrypt_secret(body.api_key)
+        updates["groq_masked_key"] = mask_api_key(body.api_key)
+        updates["groq_key_fingerprint"] = fingerprint_api_key(body.api_key)
+        updates["groq_status"] = "active"
+        updates["groq_blocked_at"] = None
+        updates["groq_block_reason"] = None
+        updates["groq_block_count"] = 0
+
+    if body.label is not None:
+        updates["groq_label"] = body.label
+    if body.model is not None:
+        updates["groq_model"] = body.model
+
+    if not existing:
+        updates.setdefault("groq_label", "Primary Groq Key")
+        updates.setdefault("groq_model", default_model)
+        updates.setdefault("created_at", now)
+
+    await db.user_secrets.update_one(
+        {"user_id": user_id},
+        {"$set": updates},
+        upsert=True,
+    )
+    return await get_groq_secret_status(user_id)
+
+
+async def delete_groq_secret(user_id: str) -> bool:
+    """Delete the user's stored Groq API key."""
+    db = get_db()
+    result = await db.user_secrets.update_one(
+        {"user_id": user_id},
+        {
+            "$set": {
+                "groq_encrypted_key": None,
+                "groq_masked_key": "",
+                "groq_key_fingerprint": "",
+                "groq_label": "",
+                "groq_model": None,
+                "groq_status": "not_configured",
+                "groq_blocked_at": None,
+                "groq_block_reason": None,
+                "groq_block_count": 0,
+                "updated_at": datetime.now(timezone.utc).replace(tzinfo=None),
+            }
+        },
+    )
+    return result.matched_count > 0
 
 
 async def get_gemini_observability(

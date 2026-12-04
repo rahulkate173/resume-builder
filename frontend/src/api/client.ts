@@ -121,6 +121,20 @@ export interface GeminiSecretStatus {
   updated_at: string | null
 }
 
+export interface GroqSecretStatus {
+  has_key: boolean
+  masked_key: string
+  key_fingerprint: string
+  label: string
+  status: 'not_configured' | 'active' | 'blocked'
+  blocked_at: string | null
+  block_reason: string | null
+  block_count: number
+  model: string
+  server_fallback_available: boolean
+  updated_at: string | null
+}
+
 export interface ObservabilityTimelinePoint {
   timestamp: string
   label: string
@@ -186,12 +200,35 @@ export interface ObservabilityData {
 
 export const secretsApi = {
   getGemini: () => api.get<GeminiSecretStatus>('/secrets/gemini'),
-  saveGemini: (payload: { api_key: string; label?: string; free_tier_token_limit?: number }) =>
-    api.put<GeminiSecretStatus>('/secrets/gemini', payload),
-  updateGemini: (payload: { api_key?: string; label?: string; free_tier_token_limit?: number }) =>
-    api.patch<GeminiSecretStatus>('/secrets/gemini', payload),
+  saveGemini: (payload: {
+    api_key: string
+    label?: string
+    model?: string
+    free_tier_token_limit?: number
+  }) => api.put<GeminiSecretStatus>('/secrets/gemini', payload),
+  updateGemini: (payload: {
+    api_key?: string
+    label?: string
+    model?: string
+    free_tier_token_limit?: number
+  }) => api.patch<GeminiSecretStatus>('/secrets/gemini', payload),
   reactivateGemini: () => api.post<GeminiSecretStatus>('/secrets/gemini/reactivate'),
   deleteGemini: () => api.delete('/secrets/gemini'),
+
+  // ── Groq ────────────────────────────────────────────────────────────────
+  getGroq: () => api.get<GroqSecretStatus>('/secrets/groq'),
+  saveGroq: (payload: {
+    api_key: string
+    label?: string
+    model?: string
+  }) => api.put<GroqSecretStatus>('/secrets/groq', payload),
+  updateGroq: (payload: {
+    api_key?: string
+    label?: string
+    model?: string
+  }) => api.patch<GroqSecretStatus>('/secrets/groq', payload),
+  deleteGroq: () => api.delete('/secrets/groq'),
+
   getObservability: (scope: 'all' | 'current' = 'all', limit = 100) =>
     api.get<ObservabilityData>(`/secrets/observability?scope=${scope}&limit=${limit}`),
 }

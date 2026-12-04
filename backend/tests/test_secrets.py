@@ -371,3 +371,78 @@ async def test_generate_summary_uses_user_secret_and_surfaces_block_error(client
     assert "quota" in resp.json()["error"].lower()
     assert seen_keys == [user_key]
     assert (await client.get("/api/v1/secrets/gemini", headers=headers)).json()["status"] == "blocked"
+
+
+@pytest.mark.asyncio
+async def test_groq_endpoints_require_auth(client):
+    assert (await client.get("/api/v1/secrets/groq")).status_code == 403
+    assert (
+        await client.put(
+            "/api/v1/secrets/groq",
+            json={"api_key": "gsk_TestGroqKey1234567890"},
+        )
+    ).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_save_edit_replace_and_delete_groq_secret(client):
+    headers = await _create_user_headers(client)
+
+    initial = await client.get("/api/v1/secrets/groq", headers=headers)
+    assert initial.status_code == 200
+    assert initial.json()["has_key"] is False
+    assert initial.json()["status"] == "not_configured"
+
+    first_key = "gsk_TestFirstGroqKey9876"
+    saved = await client.put(
+        "/api/v1/secrets/groq",
+        headers=headers,
+        json={
+            "api_key": first_key,
+            "label": "Groq Free Key #1",
+            "model": "llama-3.1-8b-instant",
+        },
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body["has_key"] is True
+    assert body["status"] == "active"
+    assert body["masked_key"] == "gsk_••••9876"
+    assert body["label"] == "Groq Free Key #1"
+    assert body["model"] == "llama-3.1-8b-instant"
+    assert first_key not in saved.text
+
+    # Confirm encrypted storage in MongoDB (groq_ prefixed fields)
+    me = (await client.get("/api/v1/auth/me", headers=headers)).json()
+    stored = await get_db().user_secrets.find_one({"user_id": me["id"]})
+    assert stored is not None
+    assert stored["groq_encrypted_key"] != first_key
+
+    # Partial edit: change model only
+    patched = await client.patch(
+        "/api/v1/secrets/groq",
+        headers=headers,
+        json={"model": "mixtral-8x7b-32768"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["model"] == "mixtral-8x7b-32768"
+    assert patched.json()["key_fingerprint"] == body["key_fingerprint"]
+
+    # Replace with a second key
+    second_key = "gsk_TestSecondGroqKey4321"
+    replaced = await client.put(
+        "/api/v1/secrets/groq",
+        headers=headers,
+        json={"api_key": second_key, "label": "Groq Free Key #2"},
+    )
+    assert replaced.status_code == 200
+    assert replaced.json()["masked_key"] == "gsk_••••4321"
+    assert replaced.json()["key_fingerprint"] != body["key_fingerprint"]
+    assert replaced.json()["status"] == "active"
+
+    # Delete key
+    deleted = await client.delete("/api/v1/secrets/groq", headers=headers)
+    assert deleted.status_code == 204
+    after = await client.get("/api/v1/secrets/groq", headers=headers)
+    assert after.json()["has_key"] is False
+    assert after.json()["status"] == "not_configured"

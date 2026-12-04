@@ -14,15 +14,22 @@ from app.models.secret import (
     GeminiSecretPatchRequest,
     GeminiSecretStatusResponse,
     GeminiSecretUpsertRequest,
+    GroqSecretPatchRequest,
+    GroqSecretStatusResponse,
+    GroqSecretUpsertRequest,
     ObservabilityResponse,
 )
 from app.services.secrets_service import (
     delete_gemini_secret,
+    delete_groq_secret,
     get_gemini_observability,
     get_gemini_secret_status,
+    get_groq_secret_status,
     patch_gemini_secret,
+    patch_groq_secret,
     reactivate_gemini_secret,
     upsert_gemini_secret,
+    upsert_groq_secret,
 )
 
 router = APIRouter(prefix="/api/v1/secrets", tags=["secrets"])
@@ -74,6 +81,45 @@ async def reactivate_gemini_key(current_user: dict = Depends(get_current_user)):
 async def remove_gemini_secret(current_user: dict = Depends(get_current_user)):
     """Delete the user's stored Gemini API key."""
     await delete_gemini_secret(current_user["sub"])
+
+
+# ── Groq API Key ─────────────────────────────────────────────────────────────
+
+
+@router.get("/groq", response_model=GroqSecretStatusResponse)
+async def read_groq_secret(current_user: dict = Depends(get_current_user)):
+    """Return masked status and model for the current user's Groq API key."""
+    return await get_groq_secret_status(current_user["sub"])
+
+
+@router.put("/groq", response_model=GroqSecretStatusResponse)
+async def save_groq_secret(
+    body: GroqSecretUpsertRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Save or replace the user's Groq API key and model."""
+    return await upsert_groq_secret(current_user["sub"], body)
+
+
+@router.patch("/groq", response_model=GroqSecretStatusResponse)
+async def update_groq_secret(
+    body: GroqSecretPatchRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Partially update the user's Groq secret (replace key, edit label, or model)."""
+    updated = await patch_groq_secret(current_user["sub"], body)
+    if updated is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Groq API key configured yet. Add an API key first.",
+        )
+    return updated
+
+
+@router.delete("/groq", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_groq_secret(current_user: dict = Depends(get_current_user)):
+    """Delete the user's stored Groq API key."""
+    await delete_groq_secret(current_user["sub"])
 
 
 @router.get("/observability", response_model=ObservabilityResponse)

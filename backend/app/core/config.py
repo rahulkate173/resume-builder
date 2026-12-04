@@ -80,6 +80,15 @@ class Settings(BaseSettings):
     gemini_max_retries: int = 2
     gemini_retry_base_delay_seconds: float = 1.5
 
+    @property
+    def gemini_model_options(self) -> list[str]:
+        options = [self.gemini_model, *self.gemini_fallback_models]
+        seen: list[str] = []
+        for m in options:
+            if m and m not in seen:
+                seen.append(m)
+        return seen
+
     # ── Tavily (Web Search Agent) ─────────────────────────────────────────
     tavily_api_key: Optional[str] = None
 
@@ -93,6 +102,22 @@ class Settings(BaseSettings):
     groq_agent_model: str = "meta-llama/llama-prompt-guard-2-86m"
     groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_timeout_seconds: float = 30.0
+
+    @property
+    def groq_model_options(self) -> list[str]:
+        default_options = [
+            "meta-llama/llama-prompt-guard-2-86m",
+            "llama-3.1-8b-instant",
+            "llama-3.1-70b-versatile",
+            "mixtral-8x7b-32768",
+            "gemma2-9b-it",
+        ]
+        options = [self.groq_agent_model, *default_options]
+        seen: list[str] = []
+        for m in options:
+            if m and m not in seen:
+                seen.append(m)
+        return seen
 
     @property
     def has_groq(self) -> bool:
