@@ -274,3 +274,11 @@ async def test_resume_persistence_failure_is_not_hidden(monkeypatch):
             "github_repos": [],
             "summary": "Example summary",
         })
+
+
+def test_executive_template_avoids_negative_vspace_overlaps():
+    tpl = get_template("executive")
+    assert r"\vspace{-7pt}" not in tpl
+    assert r"\vspace{-5pt}" not in tpl
+    assert r"p{0.73\textwidth}" in tpl
+    assert r"p{0.78\textwidth}" in tpl

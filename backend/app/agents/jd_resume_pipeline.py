@@ -163,11 +163,40 @@ def _compact_jd_for_summary(job_description: str, max_chars: int = 1200) -> str:
     return compact[:max_chars]
 
 
+def _fallback_structured_summary(
+    company: str,
+    job_role: str,
+    compact_jd: str,
+) -> str:
+    """Build a compact 3-line summary deterministically when LLM output is unavailable or truncated."""
+    from app.agents.fallback import fallback_parse_jd
+
+    jd = fallback_parse_jd(compact_jd)
+    skills = jd.hard_skills[:10] or re.findall(r"\b[A-Za-z][A-Za-z0-9.+#/-]{1,20}\b", compact_jd)[:10]
+    skills_str = ", ".join(skills) if skills else job_role
+    focus_items = jd.core_competencies[:4] or [job_role]
+    return (
+        f"Skills: {skills_str}\n"
+        f"Focus: {', '.join(focus_items)}\n"
+        f"Product: {company} - {job_role}"
+    )
+
+
+def _is_valid_summary(text: str) -> bool:
+    cleaned = (text or "").strip()
+    if len(cleaned) < 35 or cleaned.endswith((",", ":", "-", ";")):
+        return False
+    low = cleaned.lower()
+    if "skills:" in low and "focus:" not in low:
+        return False
+    return True
+
+
 async def _summary_agent(company_info: str, company: str, job_role: str, job_description: str) -> str:
     """Extract compact skills/focus/product signals for downstream agents with minimal tokens."""
     compact_jd = _compact_jd_for_summary(job_description, max_chars=1200)
     if not has_effective_gemini(settings):
-        return f"Role: {job_role}. {compact_jd[:400]}"
+        return _fallback_structured_summary(company, job_role, compact_jd)
 
     try:
         compact_intel = " ".join((company_info or "").split())[:300]
@@ -184,18 +213,29 @@ JD:
                 temperature=0.1,
                 max_tokens=160,
             )
-        return response.strip() if response and response.strip() else f"Role: {job_role}. {compact_jd[:400]}"
+        if _is_valid_summary(response):
+            return response.strip()
     except GeminiKeyBlockedError:
         raise
     except Exception:
-        return f"Role: {job_role}. {compact_jd[:400]}"
+        pass
+    return _fallback_structured_summary(company, job_role, compact_jd)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # AGENT 3 — Previous Resume / Profile (DB)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _extract_essential_profile(profile: dict) -> dict:
+def _prioritize_for_summary(items: list[str], summary: str, limit: int) -> list[str]:
+    if not summary:
+        return items[:limit]
+    summary_low = summary.lower()
+    matched = [item for item in items if isinstance(item, str) and item.lower() in summary_low]
+    rest = [item for item in items if isinstance(item, str) and item.lower() not in summary_low]
+    return (matched + rest)[:limit]
+
+
+def _extract_essential_profile(profile: dict, summary: str = "") -> dict:
     """Keep the most relevant profile details within a one-page resume budget."""
     return {
         "full_name":  profile.get("full_name", ""),
@@ -212,8 +252,8 @@ def _extract_essential_profile(profile: dict) -> dict:
         "custom_links": profile.get("custom_links", [])[:5],
         "professional_summary": profile.get("professional_summary", ""),
         "education":  profile.get("education", [])[:2],
-        "skills":     profile.get("skills", [])[:16],
-        "languages":  profile.get("languages", [])[:8],
+        "skills":     _prioritize_for_summary(profile.get("skills", []), summary, 16),
+        "languages":  _prioritize_for_summary(profile.get("languages", []), summary, 8),
         "experience": [
             {**entry, "bullets": entry.get("bullets", [])[:3]}
             for entry in profile.get("experience", [])[:3]
@@ -234,10 +274,11 @@ def _extract_essential_profile(profile: dict) -> dict:
 async def _github_repo_agent(
     github_username: str,
     summary: str,
+    limit: int = 5,
 ) -> tuple[list[dict], str, str]:
     """
     Fetch top GitHub repos via GitHub MCP (`@modelcontextprotocol/server-github`)
-    with unauthenticated retry & REST fallback, and pick the 5 most relevant to
+    with unauthenticated retry & REST fallback, and pick the most relevant to
     the role summary using keyword overlap.
     Failing GitHub lookups degrade gracefully and never abort the pipeline.
     """
@@ -266,7 +307,7 @@ async def _github_repo_agent(
         overlap = len(summary_words & text_words)
         scored.append((overlap, repo))
 
-    scored.sort(key=lambda item: item[0], reverse=True)
+    scored.sort(key=lambda item: (item[0], item[1].get("stargazers_count", 0)), reverse=True)
     return [
         {
             "name": repo.get("name", ""),
@@ -275,8 +316,9 @@ async def _github_repo_agent(
             "topics": repo.get("topics") or [],
             "stars": repo.get("stargazers_count", 0),
             "url": repo.get("html_url", ""),
+            "relevance_score": overlap,
         }
-        for _, repo in scored[:5]
+        for overlap, repo in scored[:limit]
     ], "completed", ""
 
 
@@ -302,6 +344,14 @@ Rules:
 """)
 
 
+def _resume_generate_profile(
+    profile: dict,
+    github_repos: list[dict],
+    max_projects: int = 2,
+) -> dict:
+    return _profile_with_github_projects(profile, github_repos, max_projects=max_projects)
+
+
 async def _resume_generate_agent(
     job_role:    str,
     company:     str,
@@ -310,9 +360,10 @@ async def _resume_generate_agent(
     github_repos: list[dict],
     template_latex: str,
     feedback:    str = "",
+    max_projects: int = 2,
 ) -> str:
     """Tailor source bullets, then render them through the selected fixed template."""
-    profile = _profile_with_github_projects(profile, github_repos)
+    profile = _profile_with_github_projects(profile, github_repos, max_projects=max_projects)
     if not has_effective_gemini(settings):
         return _deterministic_fill(template_latex, profile, job_role, company)
 
@@ -366,15 +417,19 @@ Rewrite only the existing experience and project bullets. Return the required JS
     return _deterministic_fill(template_latex, tailored_profile, job_role, company)
 
 
-def _profile_with_github_projects(profile: dict, repos: list[dict]) -> dict:
-    projects = list(profile.get("projects", []))
+def _profile_with_github_projects(
+    profile: dict,
+    repos: list[dict],
+    max_projects: int = 2,
+) -> dict:
+    projects = list(profile.get("projects", []))[:max_projects]
     existing_links = {
         project.get("link") for project in projects if project.get("link")
     }
     for repo in repos:
-        if len(projects) >= 2:
+        if len(projects) >= max_projects:
             break
-        if repo.get("url") in existing_links:
+        if repo.get("url") and repo.get("url") in existing_links:
             continue
         topics = repo.get("topics") or []
         tech_stack = ", ".join(
@@ -492,11 +547,16 @@ class JDPipelineState(TypedDict, total=False):
     latex_source: str
     feedback: str
     review: dict
+    prev_similarity_score: int
     iterations: int
     pdf_success: bool
     pdf_bytes: Optional[bytes]
     pdf_error: str
     resume_id: Optional[str]
+    verified_company_info: Optional[str]
+    selected_profile_projects: Optional[list[dict]]
+    selected_github_repos: Optional[list[dict]]
+    max_projects: int
 
 
 async def _select_jd_template(state: JDPipelineState) -> dict:
@@ -514,6 +574,9 @@ async def _select_jd_template(state: JDPipelineState) -> dict:
 
 
 async def _search_company(state: JDPipelineState) -> dict:
+    verified = state.get("verified_company_info")
+    if isinstance(verified, str) and verified.strip():
+        return {"company_info": verified.strip()}
     return {
         "company_info": await _web_search_agent(
             state["job_role"],
@@ -536,24 +599,45 @@ async def _summarize_job(state: JDPipelineState) -> dict:
 
 async def _extract_profile(state: JDPipelineState) -> dict:
     profile = state["profile"]
+    max_projects = max(0, int(state.get("max_projects", 2)))
+    if state.get("selected_profile_projects") is not None:
+        profile = {
+            **profile,
+            "projects": list(state["selected_profile_projects"] or [])[:max_projects],
+        }
     github_value = profile.get("github_username") or profile.get("github") or ""
     github_username = str(github_value).strip().rstrip("/")
     if "github.com/" in github_username:
         github_username = github_username.split("github.com/", 1)[1].split("/", 1)[0]
     github_username = github_username.removeprefix("@")
+    essential = _extract_essential_profile(profile, state.get("summary", ""))
+    if state.get("selected_profile_projects") is not None:
+        essential["projects"] = [
+            {**project, "bullets": project.get("bullets", [])[:2]}
+            for project in (state["selected_profile_projects"] or [])[:max_projects]
+        ]
     return {
-        "essential_profile": _extract_essential_profile(profile),
+        "essential_profile": essential,
         "github_username": github_username,
     }
 
 
 async def _find_relevant_repositories(state: JDPipelineState) -> dict:
+    max_projects = max(0, int(state.get("max_projects", 2)))
+    existing_projects = len(state["essential_profile"].get("projects", []))
+    available_slots = max(0, max_projects - existing_projects)
+    if state.get("selected_github_repos") is not None:
+        chosen = list(state["selected_github_repos"] or [])[:available_slots]
+        return {
+            "github_repos": chosen,
+            "github_fetch_status": "completed",
+            "github_fetch_error": "",
+            "github_fetch_count": len(chosen),
+        }
     repos, status, error = await _github_repo_agent(
         state["github_username"],
         state["summary"],
     )
-    existing_projects = len(state["essential_profile"].get("projects", []))
-    available_slots = max(0, 2 - existing_projects)
     return {
         "github_repos": repos[:available_slots],
         "github_fetch_status": status,
@@ -572,11 +656,17 @@ async def _generate_jd_resume(state: JDPipelineState) -> dict:
             github_repos=state["github_repos"],
             template_latex=state["template_latex"],
             feedback=state.get("feedback", ""),
+            max_projects=max(0, int(state.get("max_projects", 2))),
         )
     }
 
 
 async def _review_jd_resume(state: JDPipelineState) -> dict:
+    prev_sim = (
+        state.get("review", {}).get("similarity_score", -1)
+        if isinstance(state.get("review"), dict)
+        else -1
+    )
     review, pdf_success, pdf_bytes, pdf_error = await _compile_and_review_agent(
         summary=state["summary"],
         latex_source=state["latex_source"],
@@ -584,6 +674,7 @@ async def _review_jd_resume(state: JDPipelineState) -> dict:
     )
     return {
         "review": review,
+        "prev_similarity_score": prev_sim,
         "iterations": state["iterations"] + 1,
         "feedback": review.get("feedback", ""),
         "pdf_success": pdf_success,
@@ -593,7 +684,15 @@ async def _review_jd_resume(state: JDPipelineState) -> dict:
 
 
 def _route_jd_review(state: JDPipelineState) -> str:
-    if state["review"].get("passed") or state["iterations"] >= MAX_GEN_ITER:
+    review = state["review"]
+    if review.get("passed") or state["iterations"] >= MAX_GEN_ITER:
+        return "compile_pdf"
+    if (
+        review.get("mode") == "fallback"
+        and state["iterations"] >= 2
+        and review.get("ats_score", 0) > ATS_SCORE_THRESHOLD
+        and review.get("similarity_score", 0) <= state.get("prev_similarity_score", -1)
+    ):
         return "compile_pdf"
     return "generate"
 
@@ -962,6 +1061,11 @@ def _initial_jd_state(
     profile: dict,
     user_id: str,
     template_key: str,
+    *,
+    verified_company_info: Optional[str] = None,
+    selected_profile_projects: Optional[list[dict]] = None,
+    selected_github_repos: Optional[list[dict]] = None,
+    max_projects: int = 2,
 ) -> JDPipelineState:
     return {
         "job_role": job_role,
@@ -970,6 +1074,49 @@ def _initial_jd_state(
         "profile": profile,
         "user_id": user_id,
         "requested_template_key": template_key,
+        "verified_company_info": verified_company_info,
+        "selected_profile_projects": selected_profile_projects,
+        "selected_github_repos": selected_github_repos,
+        "max_projects": max(0, int(max_projects)),
+    }
+
+
+async def prepare_jd_hitl_preview(
+    job_role: str,
+    company: str,
+    job_description: str,
+    profile: dict,
+    user_id: str,
+    max_repos: int = 20,
+) -> dict:
+    """Run company web search + GitHub repo discovery for Human-in-the-Loop review."""
+    async with use_user_gemini_context(user_id):
+        company_info = await _web_search_agent(job_role, company, job_description)
+        summary = await _summary_agent(company_info, company, job_role, job_description)
+
+    github_value = profile.get("github_username") or profile.get("github") or ""
+    github_username = str(github_value).strip().rstrip("/")
+    if "github.com/" in github_username:
+        github_username = github_username.split("github.com/", 1)[1].split("/", 1)[0]
+    github_username = github_username.removeprefix("@")
+
+    repos, gh_status, gh_error = await _github_repo_agent(
+        github_username,
+        summary,
+        limit=max_repos,
+    )
+    return {
+        "company": company,
+        "job_role": job_role,
+        "company_info": company_info,
+        "tavily_used": bool(settings.has_tavily),
+        "summary": summary,
+        "github_username": github_username,
+        "github_fetch_status": gh_status,
+        "github_fetch_error": gh_error,
+        "github_repos": repos,
+        "profile_projects": list(profile.get("projects", [])),
+        "default_max_projects": 2,
     }
 
 
@@ -994,6 +1141,11 @@ async def run_jd_pipeline(
     profile: dict,
     user_id: str,
     template_key: str = "executive",
+    *,
+    verified_company_info: Optional[str] = None,
+    selected_profile_projects: Optional[list[dict]] = None,
+    selected_github_repos: Optional[list[dict]] = None,
+    max_projects: int = 2,
 ) -> JDPipelineResult:
     """Run the JD resume generation LangGraph and return its result."""
     async with use_user_gemini_context(user_id):
@@ -1005,6 +1157,10 @@ async def run_jd_pipeline(
                 profile,
                 user_id,
                 template_key,
+                verified_company_info=verified_company_info,
+                selected_profile_projects=selected_profile_projects,
+                selected_github_repos=selected_github_repos,
+                max_projects=max_projects,
             )
         )
     return _jd_result_from_state(state)
@@ -1017,6 +1173,11 @@ async def run_jd_pipeline_stream(
     profile: dict,
     user_id: str,
     template_key: str = "executive",
+    *,
+    verified_company_info: Optional[str] = None,
+    selected_profile_projects: Optional[list[dict]] = None,
+    selected_github_repos: Optional[list[dict]] = None,
+    max_projects: int = 2,
 ) -> AsyncGenerator[dict, None]:
     """Stream progress updates while the JD resume LangGraph runs."""
     state = _initial_jd_state(
@@ -1026,6 +1187,10 @@ async def run_jd_pipeline_stream(
         profile,
         user_id,
         template_key,
+        verified_company_info=verified_company_info,
+        selected_profile_projects=selected_profile_projects,
+        selected_github_repos=selected_github_repos,
+        max_projects=max_projects,
     )
 
     async with use_user_gemini_context(user_id):
@@ -1274,7 +1439,7 @@ def _fmt_certifications(entries: list[dict]) -> str:
             lines.append(f"\\item {_escape_latex(text)}")
     if not lines:
         return ""
-    return "\\section{Certifications}\n\\begin{itemize}\n" + "\n".join(lines) + "\n\\end{itemize}\n"
+    return "\\section{Certifications}\n\\begin{itemize}[leftmargin=0.18in, topsep=2pt, itemsep=1pt, parsep=0pt, partopsep=0pt]\n" + "\n".join(lines) + "\n\\end{itemize}\n"
 
 
 def _fmt_achievements(entries: list[dict]) -> str:
@@ -1287,7 +1452,7 @@ def _fmt_achievements(entries: list[dict]) -> str:
             lines.append(f"\\item {_escape_latex(text)}")
     if not lines:
         return ""
-    return "\\section{Achievements}\n\\begin{itemize}\n" + "\n".join(lines) + "\n\\end{itemize}\n"
+    return "\\section{Achievements}\n\\begin{itemize}[leftmargin=0.18in, topsep=2pt, itemsep=1pt, parsep=0pt, partopsep=0pt]\n" + "\n".join(lines) + "\n\\end{itemize}\n"
 
 
 def _fmt_extra_links(profile: dict) -> str:
@@ -1308,7 +1473,7 @@ def _fmt_extra_links(profile: dict) -> str:
         for label, url in links
         if isinstance(label, str) and label.strip() and isinstance(url, str) and url.strip()
     ]
-    return " $\\cdot$ ".join(formatted)
+    return (" $|$ " + " $|$ ".join(formatted)) if formatted else ""
 
 
 def _fmt_exp(entries: list[dict]) -> str:

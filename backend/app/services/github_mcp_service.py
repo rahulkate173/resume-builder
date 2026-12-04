@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sys
 from typing import Any, Optional
 
@@ -52,6 +53,8 @@ async def _call_github_mcp_search(
     from mcp.client.stdio import stdio_client
 
     command = "npx.cmd" if sys.platform == "win32" else "npx"
+    if shutil.which(command) is None:
+        raise FileNotFoundError(f"{command} is not installed on this server")
     server_params = StdioServerParameters(
         command=command,
         args=["-y", "@modelcontextprotocol/server-github"],
