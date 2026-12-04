@@ -33,6 +33,7 @@ const GEMINI_MODELS: string[] = [
 ]
 
 const GROQ_MODELS: string[] = [
+  'qwen/qwen3.8-27b',
   'meta-llama/llama-prompt-guard-2-86m',
   'llama-3.1-8b-instant',
   'llama-3.1-70b-versatile',
