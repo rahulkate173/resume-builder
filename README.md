@@ -31,34 +31,34 @@
 
 ```mermaid
 flowchart TB
-    subgraph Client["React 18 + Vite Frontend"]
-        UI_UP["UploadResumePage / Profile"]
-        UI_JD["JDResumePage (SSE Stream)"]
-        UI_ED["Editor + AIAgentPanel"]
-        UI_SEC["Secrets & Observability"]
+    subgraph Client ["React 18 and Vite Frontend"]
+        UI_UP["UploadResumePage and Profile"]
+        UI_JD["JDResumePage SSE Stream"]
+        UI_ED["Editor and AIAgentPanel"]
+        UI_SEC["Secrets and Observability"]
     end
 
-    subgraph API["FastAPI Backend (/api/v1)"]
-        R_PROF["/profiles/parse-resume"]
-        R_JD["/jd-resume/generate (SSE)"]
-        R_RES["/resumes (CRUD + Export)"]
-        R_AGT["/agents/* (Copilot)"]
-        R_SEC["/secrets/* (BYOK Vault)"]
+    subgraph API ["FastAPI Backend API v1"]
+        R_PROF["POST profiles parse-resume"]
+        R_JD["POST jd-resume generate"]
+        R_RES["CRUD resumes and export pdf"]
+        R_AGT["POST agents copilot"]
+        R_SEC["CRUD secrets and observability"]
     end
 
-    subgraph Context["Per-User Key Resolution & Telemetry"]
+    subgraph Context ["Per-User Key Resolution and Telemetry"]
         CTX_G["use_user_gemini_context"]
         CTX_Q["use_user_groq_context"]
-        OBS[("MongoDB: user_secrets & usage_events")]
+        OBS[("MongoDB user_secrets and usage_events")]
     end
 
-    subgraph Providers["LLM & Tooling Layer"]
-        GEM["Gemini via LangChain\n(3.5-flash -> 3.5-flash-lite -> 3.0 -> 3.6)"]
-        GROQ["Groq via langchain_groq\n(qwen/qwen3.8-27b + fallbacks)"]
+    subgraph Providers ["LLM and Tooling Layer"]
+        GEM["Gemini via LangChain - 3.5-flash fallback chain"]
+        GROQ["Groq via langchain_groq - qwen3.8-27b fallback chain"]
         TAV["Tavily Web Search"]
-        GH["GitHub MCP / REST API"]
-        ATS["@veriworkly/ats-engine-mcp"]
-        PDF["PyMuPDF + pdfplumber + LaTeX Compiler"]
+        GH["GitHub MCP and REST API"]
+        ATS["ATS Engine MCP Scorer"]
+        PDF["PyMuPDF, pdfplumber, and LaTeX Compiler"]
         DET["Deterministic Heuristic Fallbacks"]
     end
 
@@ -96,37 +96,37 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    START(["START: Role + Company + JD + Profile"]) --> TPL["1. select_template\n(executive / modern / classic / compact)"]
-    TPL --> WEB["2. web_search\n(Tavily Company Intel)"]
-    WEB --> SUM["3. summary\n(Gemini JD & Intel Distiller)"]
-    SUM --> PROF["4. profile\n(Essential Profile Extractor)"]
-    PROF --> GH["5. github\n(GitHub MCP Top Repo Picker)"]
-    GH --> GEN["6. generate\n(Gemini LaTeX Writer)"]
-    GEN --> REV["7. review\n(LaTeX Validate -> PDF Compile -> ATS MCP)"]
+    S_IN(["Input: Role, Company, JD, Profile"]) --> TPL["1. select_template - executive, modern, classic, compact"]
+    TPL --> WEB["2. web_search - Tavily Company Intel"]
+    WEB --> SUM["3. summary - Gemini JD Distiller"]
+    SUM --> PROF["4. profile - Essential Profile Extractor"]
+    PROF --> GH["5. github - GitHub MCP Top Repo Picker"]
+    GH --> GEN["6. generate - Gemini LaTeX Writer"]
+    GEN --> REV["7. review - LaTeX Check, PDF Compile, ATS MCP"]
 
-    REV -->|"passed: ATS > 80 & Similarity > 75\nOR iterations >= 5"| COMP["compile_pdf\n(latexonline.cc / pdflatex)"]
-    REV -->|"needs improvement\n(feedback injected)"| GEN
+    REV -->|"Passed ATS 80, Similarity 75, or 5 loops"| COMP["compile_pdf - latexonline.cc or pdflatex"]
+    REV -->|"Needs improvement with feedback"| GEN
 
-    COMP --> DB["persist\n(MongoDB: LaTeX + Base64 PDF + Scores)"]
-    DB --> ENDNODE(["END: SSE done + resume_id"])
+    COMP --> DB["persist - MongoDB LaTeX, PDF, Scores"]
+    DB --> S_OUT(["Output: SSE done and resume_id"])
 ```
 
 #### B. Standard Resume & PDF Import Flows
 
 ```mermaid
 flowchart LR
-    subgraph Std["Standard Pipeline (POST /api/v1/resumes)"]
-        S1["select_template"] --> S2["generate (Gemini)"]
-        S2 --> S3["verify (ATS MCP + PDF)"]
-        S3 -->|"not passed & iter < 5"| S2
-        S3 -->|"passed or iter >= 5"| S4["finalize (MongoDB)"]
+    subgraph Std ["Standard Resume Pipeline"]
+        S1["select_template"] --> S2["generate via Gemini"]
+        S2 --> S3["verify via ATS MCP and PDF"]
+        S3 -->|"Retry up to 5x"| S2
+        S3 -->|"Passed or max iterations"| S4["finalize in MongoDB"]
     end
 
-    subgraph Parse["PDF Profile Import (POST /api/v1/profiles/parse-resume)"]
-        P1["PyMuPDF / pdfplumber\n(Multi-column text + URI links)"] --> P2{"use_groq=true?"}
-        P2 -->|"Yes"| P3["GroqPdfParserAgent\n(qwen/qwen3.8-27b + fallbacks)"]
-        P3 --> P4["Merge missing fields\nfrom Deterministic Parser"]
-        P2 -->|"No"| P5["Deterministic Section Parser\n(Heading + Date + Link Rules)"]
+    subgraph Parse ["PDF Profile Import"]
+        P1["PyMuPDF and pdfplumber Text and Links"] --> P2{"use_groq enabled"}
+        P2 -->|"Yes"| P3["GroqPdfParserAgent qwen3.8-27b"]
+        P3 --> P4["Merge missing fields from Deterministic Parser"]
+        P2 -->|"No"| P5["Deterministic Column-Aware Parser"]
         P4 --> P6["Normalized UserProfile"]
         P5 --> P6
     end
