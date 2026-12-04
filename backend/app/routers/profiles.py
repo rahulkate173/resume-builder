@@ -11,12 +11,14 @@ import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.profile import ProfileUpdateRequest, UserProfile
 from app.services.resume_parser_service import (
     extract_pdf_text_and_links,
     parse_resume_text_to_profile,
+    parse_resume_text_to_profile_ai,
 )
 
 router   = APIRouter(prefix="/api/v1/profiles", tags=["profiles"])
@@ -124,13 +126,21 @@ async def update_my_profile(
 async def parse_resume_upload(
     file: UploadFile = File(...),
     apply: bool = Query(default=False, description="Persist extracted fields directly into the user's profile."),
+    use_groq: bool = Query(
+        default=False,
+        description="Use the Groq LLM agent (requires GROQ_API_KEY) to structure the parsed data; deterministic parser is used otherwise / on failure.",
+    ),
     current_user: dict = Depends(get_current_user),
 ):
     """
     Upload a PDF or plain-text resume.
     Extracts text & hyperlinks with PyMuPDF (pdfplumber fallback) and maps
-    fields directly to the user's profile structure without calling any AI model.
-    When apply=true, immediately updates the saved profile in MongoDB.
+    fields to the user's profile structure.
+
+    When ``use_groq=true`` and ``GROQ_API_KEY`` is configured, a small Groq
+    agent (model ``meta-llama/llama-prompt-guard-2-86m`` by default) structures
+    the parsed data, always falling back to the deterministic Python parser on
+    any error. When ``apply=true``, immediately updates the saved profile.
     """
     allowed = {"application/pdf", "text/plain"}
     fname = (file.filename or "").lower()
@@ -158,7 +168,15 @@ async def parse_resume_upload(
             detail="Could not extract readable text from the file. Please try a text-selectable PDF.",
         )
 
-    parsed, blank_fields = parse_resume_text_to_profile(text, links=links)
+    if use_groq and not get_settings().groq_api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="use_groq=true but GROQ_API_KEY is not configured on the server.",
+        )
+
+    parsed, blank_fields, parser = await parse_resume_text_to_profile_ai(
+        text, links=links, prefer_groq=use_groq
+    )
     saved_profile = None
 
     if apply:
@@ -185,7 +203,7 @@ async def parse_resume_upload(
         "blank_fields": blank_fields,
         "applied": apply,
         "char_count": len(text),
-        "parser": "pymupdf",
+        "parser": parser,
         "message": (
             "Resume mapped directly to your profile. Blank fields can be filled manually below."
             if apply

@@ -697,3 +697,26 @@ def parse_resume_text_to_profile(
         "achievements": _parse_achievements(sections.get("achievements", [])),
     }
     return normalize_parsed_profile(raw_profile)
+
+
+async def parse_resume_text_to_profile_ai(
+    text: str,
+    *,
+    links: list[str] | None = None,
+    prefer_groq: bool = True,
+) -> tuple[dict[str, Any], list[str], str]:
+    """Parse resume text into a normalized profile dict.
+
+    Uses the Groq agent when an API key is configured (and ``prefer_groq`` is
+    True), always falling back to the deterministic Python parser on any error.
+
+    Returns ``(normalized_profile, blank_fields, source)`` where ``source`` is
+    one of ``"groq:<model>"``, ``"deterministic"`` or ``"deterministic-fallback"``.
+    """
+    if prefer_groq:
+        from app.agents.pdf_parser_agent import parse_pdf_to_profile_with_groq
+
+        return await parse_pdf_to_profile_with_groq(text, links=links)
+
+    parsed, blank_fields = parse_resume_text_to_profile(text, links=links or [])
+    return parsed, blank_fields, "deterministic"
