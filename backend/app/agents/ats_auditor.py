@@ -12,12 +12,12 @@ from textwrap import dedent
 from typing import Any
 
 from app.core.config import get_settings
-from app.agents.llm import invoke_chat
+from app.agents.llm import invoke_groq_chat
 from app.models.agent import ATSAuditResult
 from app.agents.fallback import fallback_ats_audit
 from app.services.secrets_service import (
-    GeminiKeyBlockedError,
-    has_effective_gemini,
+    GroqKeyBlockedError,
+    has_effective_groq,
     use_agent_name,
 )
 
@@ -51,8 +51,8 @@ async def audit_ats(
     latex_source: str = "",
     job_description: str = "",
 ) -> ATSAuditResult:
-    """ATS audit with LLM primary + deterministic fallback."""
-    if not has_effective_gemini(settings) or len(latex_source) < 100:
+    """ATS audit with Groq primary + deterministic fallback."""
+    if not has_effective_groq(settings) or len(latex_source) < 100:
         return fallback_ats_audit(latex_source=latex_source, job_description=job_description)
 
     try:
@@ -66,11 +66,12 @@ LaTeX Resume (first 3000 chars):
 Perform the ATS audit and return JSON only.
 """)
         with use_agent_name("ats_auditor"):
-            raw = await invoke_chat(
+            raw = await invoke_groq_chat(
                 _SYSTEM,
                 user_msg,
                 temperature=0.0,
                 max_tokens=1024,
+                agent_name="ats_auditor",
             )
         data = _parse_json(raw)
 
@@ -83,7 +84,7 @@ Perform the ATS audit and return JSON only.
             missing_keywords=data.get("missing_keywords", []),
             passed=bool(data.get("passed", False)),
         )
-    except GeminiKeyBlockedError:
+    except GroqKeyBlockedError:
         raise
     except Exception:
         return fallback_ats_audit(latex_source=latex_source, job_description=job_description)

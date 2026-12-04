@@ -123,6 +123,12 @@ class Settings(BaseSettings):
     def has_groq(self) -> bool:
         return bool(self.groq_api_key)
 
+    @field_validator("groq_agent_model", mode="after")
+    @classmethod
+    def _default_groq_agent_model(cls, value: str) -> str:
+        """An empty GROQ_AGENT_MODEL (e.g. from a local .env) falls back to the default."""
+        return value or "meta-llama/llama-prompt-guard-2-86m"
+
     # ── PDF / LaTeX backend ───────────────────────────────────────────────
     latex_backend: str = "latexonline"
     latex_online_url: str = "https://latexonline.cc/compile"

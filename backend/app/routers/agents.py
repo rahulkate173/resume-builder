@@ -32,8 +32,11 @@ from app.agents.jd_parser import parse_jd
 from app.agents.summary_generator import generate_summary
 from app.services.secrets_service import (
     has_effective_gemini,
+    has_effective_groq,
     resolve_user_gemini_context,
+    resolve_user_groq_context,
     use_user_gemini_context,
+    use_user_groq_context,
 )
 
 settings = get_settings()
@@ -85,7 +88,7 @@ async def ats_audit_endpoint(
     body: ATSAuditRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    async with use_user_gemini_context(current_user["sub"]):
+    async with use_user_groq_context(current_user["sub"]):
         run = _make_run("ats_auditor")
 
         # Load LaTeX from resume_id if provided
@@ -108,7 +111,7 @@ async def ats_audit_endpoint(
             )
             run.status = AgentStatus.DONE
             run.result = result.model_dump()
-            run.fallback_used = not has_effective_gemini(settings)
+            run.fallback_used = not has_effective_groq(settings)
         except Exception as e:
             run.status = AgentStatus.FAILED
             run.error = str(e)
@@ -199,24 +202,26 @@ async def generate_summary_endpoint(
 @router.get("/models")
 async def get_model_status(current_user: dict = Depends(get_current_user)):
     """Return current AI model configuration and availability for this user."""
-    ctx = await resolve_user_gemini_context(current_user["sub"])
-    available = bool(ctx.api_key) and not ctx.is_blocked
+    gemini_ctx = await resolve_user_gemini_context(current_user["sub"])
+    groq_ctx = await resolve_user_groq_context(current_user["sub"])
+    gemini_available = bool(gemini_ctx.api_key) and not gemini_ctx.is_blocked
+    groq_available = bool(groq_ctx.api_key) and not groq_ctx.is_blocked
     return {
         "agent1": {
             "model": settings.gemini_model,
             "provider": "Gemini via LangChain",
-            "available": available,
-            "source": ctx.source,
-            "blocked": ctx.is_blocked,
-            "masked_key": ctx.masked_key,
+            "available": gemini_available,
+            "source": gemini_ctx.source,
+            "blocked": gemini_ctx.is_blocked,
+            "masked_key": gemini_ctx.masked_key,
         },
         "agent2": {
-            "model": settings.gemini_model,
-            "provider": "Gemini via LangChain",
-            "available": available,
-            "source": ctx.source,
-            "blocked": ctx.is_blocked,
-            "masked_key": ctx.masked_key,
+            "model": groq_ctx.model or settings.groq_agent_model,
+            "provider": "Groq via LangChain (langchain_groq)",
+            "available": groq_available,
+            "source": groq_ctx.source,
+            "blocked": groq_ctx.is_blocked,
+            "masked_key": groq_ctx.masked_key,
         },
         "fallback": {
             "mode": "deterministic",
