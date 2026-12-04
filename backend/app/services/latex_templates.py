@@ -15,7 +15,7 @@ from __future__ import annotations
 # ══════════════════════════════════════════════════════════════════════════════
 
 EXECUTIVE_MONOCHROME = r"""
-\documentclass[letterpaper,11pt]{article}
+\documentclass[letterpaper,10pt]{article}
 
 \usepackage[empty]{fullpage}
 \usepackage{titlesec}
@@ -27,7 +27,7 @@ EXECUTIVE_MONOCHROME = r"""
 \usepackage{tabularx}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
-\setlist[itemize]{topsep=1pt,itemsep=0pt,parsep=0pt,partopsep=0pt}
+\setlist[itemize]{topsep=1pt,itemsep=1pt,parsep=0pt,partopsep=0pt}
 \input{glyphtounicode}
 
 \pagestyle{fancy}
@@ -35,39 +35,39 @@ EXECUTIVE_MONOCHROME = r"""
 \fancyfoot{}
 \renewcommand{\headrulewidth}{0pt}
 \renewcommand{\footrulewidth}{0pt}
-\addtolength{\oddsidemargin}{-0.5in}
-\addtolength{\evensidemargin}{-0.5in}
-\addtolength{\textwidth}{1in}
-\addtolength{\topmargin}{-.5in}
-\addtolength{\textheight}{1.0in}
+\addtolength{\oddsidemargin}{-0.55in}
+\addtolength{\evensidemargin}{-0.55in}
+\addtolength{\textwidth}{1.1in}
+\addtolength{\topmargin}{-.55in}
+\addtolength{\textheight}{1.15in}
 \urlstyle{same}
 \raggedbottom
 \raggedright
 \setlength{\tabcolsep}{0in}
 
-\titleformat{\section}{\vspace{-4pt}\bfseries\raggedright\large}{}{0em}{}[\color{black}\titlerule\vspace{-5pt}]
+\titleformat{\section}{\vspace{-2pt}\bfseries\raggedright\large}{}{0em}{}[\color{black}\titlerule\vspace{2pt}]
 \pdfgentounicode=1
 
-\newcommand{\resumeItem}[1]{\item\small{#1\vspace{-2pt}}}
+\newcommand{\resumeItem}[1]{\item\small{#1}}
 \newcommand{\resumeSubheading}[4]{
-  \vspace{-2pt}\item
-    \begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}
+  \item
+    \begin{tabular*}{0.97\textwidth}[t]{@{}p{0.73\textwidth}@{\extracolsep{\fill}}r@{}}
       \textbf{#1} & #2 \\
-      \textit{\small#3} & \textit{\small #4} \\
-    \end{tabular*}\vspace{-7pt}
+      \textit{\small #3} & \textit{\small #4} \\
+    \end{tabular*}\vspace{1pt}
 }
 \newcommand{\resumeProjectHeading}[2]{
     \item
-    \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
-      \small#1 & #2 \\
-    \end{tabular*}\vspace{-7pt}
+    \begin{tabular*}{0.97\textwidth}[t]{@{}p{0.78\textwidth}@{\extracolsep{\fill}}r@{}}
+      \small #1 & #2 \\
+    \end{tabular*}\vspace{1pt}
 }
-\newcommand{\resumeSubItem}[1]{\resumeItem{#1}\vspace{-4pt}}
+\newcommand{\resumeSubItem}[1]{\resumeItem{#1}}
 \renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
-\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}]}
-\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
-\newcommand{\resumeItemListStart}{\begin{itemize}}
-\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}, topsep=2pt, itemsep=3pt, parsep=0pt, partopsep=0pt]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}\vspace{1pt}}
+\newcommand{\resumeItemListStart}{\begin{itemize}[leftmargin=0.18in, topsep=1pt, itemsep=1pt, parsep=0pt, partopsep=0pt]}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{2pt}}
 
 \begin{document}
 
@@ -98,7 +98,7 @@ EXECUTIVE_MONOCHROME = r"""
     \resumeSubHeadingListEnd
 
 \section{Technical Skills}
- \begin{itemize}[leftmargin=0.15in, label={}]
+ \begin{itemize}[leftmargin=0.15in, label={}, topsep=2pt, itemsep=1pt, parsep=0pt, partopsep=0pt]
     \small{\item{
      \textbf{Skills}{: {{SKILLS}}} \\
      \textbf{Languages}{: {{LANGUAGES}}}
@@ -132,7 +132,7 @@ MODERN_TECH_MINIMAL = r"""
 \definecolor{accent}{HTML}{111111}
 \definecolor{muted}{HTML}{555555}
 
-\titleformat{\section}{\large\bfseries\color{accent}}{}{0em}{}[\vspace{-6pt}\rule{\linewidth}{0.5pt}\vspace{2pt}]
+\titleformat{\section}{\large\bfseries\color{accent}}{}{0em}{}[\vspace{1pt}\rule{\linewidth}{0.5pt}\vspace{2pt}]
 \setlist[itemize]{leftmargin=*, topsep=2pt, itemsep=1pt}
 \newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par\vspace{2pt}}
 \newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par\vspace{1pt}}
@@ -250,7 +250,7 @@ COMPACT_TWO_COLUMN = r"""
 \usepackage{xcolor}
 \definecolor{sidebar}{HTML}{F5F5F5}
 
-\titleformat{\section}{\normalsize\bfseries\uppercase}{}{0em}{}[\vspace{-4pt}\rule{\linewidth}{0.3pt}]
+\titleformat{\section}{\normalsize\bfseries\uppercase}{}{0em}{}[\vspace{1pt}\rule{\linewidth}{0.3pt}]
 \setlist[itemize]{leftmargin=*, nosep, topsep=0pt}
 \newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par}
 \newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par}

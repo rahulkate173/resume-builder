@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 from typing import Any, Optional
@@ -67,6 +68,8 @@ async def _call_ats_engine_mcp(arguments: dict[str, Any]) -> dict[str, Any]:
     from mcp.client.stdio import stdio_client
 
     command = "npx.cmd" if sys.platform == "win32" else "npx"
+    if shutil.which(command) is None:
+        raise FileNotFoundError(f"{command} is not installed on this server")
     server_params = StdioServerParameters(
         command=command,
         args=["-y", "@veriworkly/ats-engine-mcp"],
@@ -161,14 +164,18 @@ def _deterministic_fallback_eval(
     if job_description.strip():
         jd = fallback_parse_jd(job_description)
         req_skills = [s.lower() for s in (jd.hard_skills + jd.soft_skills)]
+        jd_words = {
+            w for w in re.findall(r"\b[a-z]{4,}\b", job_description.lower())
+            if w not in {"with", "that", "this", "from", "will", "have", "your", "team", "work", "role", "about", "years", "experience"}
+        }
+        word_ratio = sum(1 for w in jd_words if w in plain) / max(len(jd_words), 1)
         if req_skills:
             matched = sum(1 for s in req_skills if s in plain)
-            similarity_score = int(round((matched / len(req_skills)) * 100))
+            skill_ratio = matched / len(req_skills)
+            similarity_score = int(round(max(skill_ratio, 0.55 * skill_ratio + 0.45 * word_ratio) * 100))
             missing = [s for s in req_skills if s not in plain]
         else:
-            jd_words = {w for w in re.findall(r"\b[a-z]{4,}\b", job_description.lower())}
-            matched = sum(1 for w in jd_words if w in plain)
-            similarity_score = int(round((matched / max(len(jd_words), 1)) * 100))
+            similarity_score = int(round(word_ratio * 100))
             missing = []
     else:
         similarity_score = ats.score

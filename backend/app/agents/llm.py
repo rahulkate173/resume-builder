@@ -61,12 +61,21 @@ def build_chat_model(
     effective_model = model or get_active_gemini_model()
     from langchain_google_genai import ChatGoogleGenerativeAI
 
+    thinking_kwargs: dict = {}
+    model_lower = effective_model.lower()
+    if "gemini-3" in model_lower:
+        thinking_kwargs["thinking_level"] = "minimal"
+    elif "gemini-2.5" in model_lower:
+        thinking_kwargs["thinking_budget"] = 0
+
     return ChatGoogleGenerativeAI(
         model=effective_model,
         google_api_key=effective_key,
         temperature=temperature,
         max_output_tokens=max_tokens,
         retries=2,
+        include_thoughts=False,
+        **thinking_kwargs,
     )
 
 

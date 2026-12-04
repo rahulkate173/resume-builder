@@ -3,10 +3,18 @@ import { useNavigate } from 'react-router-dom'
 import {
   Search, Building2, Sparkles, ArrowRight,
   CheckCircle2, Loader2, AlertCircle, MinusCircle,
-  ChevronDown, X, ExternalLink, Download
+  ChevronDown, X, ExternalLink, Download, RefreshCw,
+  FolderGit2, ArrowLeft, Star
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { jdResumeApi, resumeApi } from '@/api/client'
+import {
+  jdResumeApi,
+  resumeApi,
+  type JDGitHubRepoCandidate,
+  type JDHITLOptions,
+  type JDPrepareResponse,
+  type JDProfileProjectCandidate,
+} from '@/api/client'
 import { RESUME_TEMPLATES } from '@/components/editor/TemplateSwitcher'
 
 interface PipelineStep {
@@ -69,15 +77,19 @@ export default function JDResumePage() {
   const [finalData, setFinalData]     = useState<Record<string, unknown> | null>(null)
   const [showJd, setShowJd]           = useState(false)
   const [downloading, setDownloading] = useState(false)
+
+  // HITL review state
+  const [preparing, setPreparing]               = useState(false)
+  const [researchingCompany, setResearchingCompany] = useState(false)
+  const [hitlData, setHitlData]                 = useState<JDPrepareResponse | null>(null)
+  const [verifiedCompanyInfo, setVerifiedCompanyInfo] = useState('')
+  const [maxProjects, setMaxProjects]           = useState(2)
+  const [selectedProfileIdx, setSelectedProfileIdx] = useState<number[]>([])
+  const [selectedRepoUrls, setSelectedRepoUrls] = useState<string[]>([])
+
   const savedResumeId = typeof finalData?.resume_id === 'string' ? finalData.resume_id : ''
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!form.jobRole.trim() || !form.company.trim() || !form.jobDescription.trim()) {
-      toast.error('Please fill in all three fields.')
-      return
-    }
-
+  const startGeneration = async (hitlOptions?: JDHITLOptions) => {
     setRunning(true)
     setDone(false)
     setSteps([])
@@ -109,11 +121,13 @@ export default function JDResumePage() {
         },
         ctrl.signal,
         form.templateKey,
+        hitlOptions,
       )
       if (result.type !== 'error' && typeof result.resume_id !== 'string') {
         throw new Error('Resume was generated, but could not be saved. Please try again.')
       }
       setFinalData(result)
+      setHitlData(null)
       setDone(true)
       if (result.type === 'error') {
         toast.error((result.message as string) || 'Pipeline failed.')
@@ -133,6 +147,119 @@ export default function JDResumePage() {
     } finally {
       setRunning(false)
     }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!form.jobRole.trim() || !form.company.trim() || !form.jobDescription.trim()) {
+      toast.error('Please fill in all three fields.')
+      return
+    }
+
+    setPreparing(true)
+    try {
+      const { data } = await jdResumeApi.prepare(
+        form.jobRole,
+        form.company,
+        form.jobDescription,
+      )
+      const initialMax = Math.max(0, Math.min(6, data.default_max_projects ?? 2))
+      const profIndices: number[] = []
+      for (let i = 0; i < data.profile_projects.length && profIndices.length < initialMax; i++) {
+        profIndices.push(i)
+      }
+      const remaining = Math.max(0, initialMax - profIndices.length)
+      const repoUrls = data.github_repos
+        .slice(0, remaining)
+        .map((r) => r.url || r.name)
+
+      setHitlData(data)
+      setVerifiedCompanyInfo(data.company_info)
+      setMaxProjects(initialMax)
+      setSelectedProfileIdx(profIndices)
+      setSelectedRepoUrls(repoUrls)
+    } catch (err: unknown) {
+      const detail = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Failed to fetch company info and GitHub repositories.')
+    } finally {
+      setPreparing(false)
+    }
+  }
+
+  const handleResearchCompany = async () => {
+    if (!form.company.trim()) {
+      toast.error('Enter a company name first.')
+      return
+    }
+    setResearchingCompany(true)
+    try {
+      const { data } = await jdResumeApi.searchCompany(
+        form.jobRole,
+        form.company,
+        form.jobDescription,
+      )
+      setVerifiedCompanyInfo(data.company_info)
+      setHitlData((prev) => prev ? { ...prev, company: data.company, tavily_used: data.tavily_used } : prev)
+      toast.success(`Updated company info for ${data.company}.`)
+    } catch {
+      toast.error('Could not re-search company info.')
+    } finally {
+      setResearchingCompany(false)
+    }
+  }
+
+  const totalSelectedProjects = selectedProfileIdx.length + selectedRepoUrls.length
+
+  const handleMaxProjectsChange = (nextRaw: number) => {
+    const nextMax = Math.max(0, Math.min(6, nextRaw))
+    setMaxProjects(nextMax)
+    // Trim excess selections cleanly so total never exceeds nextMax
+    setSelectedProfileIdx((prevProf) => {
+      const keptProf = prevProf.slice(0, nextMax)
+      const remaining = Math.max(0, nextMax - keptProf.length)
+      setSelectedRepoUrls((prevRepos) => prevRepos.slice(0, remaining))
+      return keptProf
+    })
+  }
+
+  const toggleProfileProject = (idx: number) => {
+    if (selectedProfileIdx.includes(idx)) {
+      setSelectedProfileIdx((prev) => prev.filter((item) => item !== idx))
+      return
+    }
+    if (totalSelectedProjects >= maxProjects) {
+      toast.error(`Max ${maxProjects} project${maxProjects === 1 ? '' : 's'} allowed. Untick another project or raise the max limit.`)
+      return
+    }
+    setSelectedProfileIdx((prev) => [...prev, idx])
+  }
+
+  const toggleGithubRepo = (key: string) => {
+    if (selectedRepoUrls.includes(key)) {
+      setSelectedRepoUrls((prev) => prev.filter((item) => item !== key))
+      return
+    }
+    if (totalSelectedProjects >= maxProjects) {
+      toast.error(`Max ${maxProjects} project${maxProjects === 1 ? '' : 's'} allowed. Untick another project or raise the max limit.`)
+      return
+    }
+    setSelectedRepoUrls((prev) => [...prev, key])
+  }
+
+  const handleApproveAndGenerate = async () => {
+    if (!hitlData) return
+    const chosenProfileProjects: JDProfileProjectCandidate[] = hitlData.profile_projects.filter(
+      (_, idx) => selectedProfileIdx.includes(idx)
+    )
+    const chosenGithubRepos: JDGitHubRepoCandidate[] = hitlData.github_repos.filter(
+      (repo) => selectedRepoUrls.includes(repo.url || repo.name)
+    )
+    await startGeneration({
+      verifiedCompanyInfo: verifiedCompanyInfo.trim() || `${form.company} — ${form.jobRole}`,
+      selectedProfileProjects: chosenProfileProjects,
+      selectedGithubRepos: chosenGithubRepos,
+      maxProjects,
+    })
   }
 
   const handleCancel = () => {
@@ -177,6 +304,7 @@ export default function JDResumePage() {
     setSteps([])
     setPercent(0)
     setFinalData(null)
+    setHitlData(null)
   }
 
   return (
@@ -197,7 +325,7 @@ export default function JDResumePage() {
         </div>
 
         {/* Form */}
-        {!running && !done && (
+        {!running && !done && !hitlData && (
           <form onSubmit={handleSubmit} className="card p-6 space-y-5 animate-slide-up">
             {/* Job Role */}
             <div>
@@ -275,17 +403,265 @@ export default function JDResumePage() {
             <button
               id="jd-generate-btn"
               type="submit"
+              disabled={preparing}
               className="btn-primary w-full justify-center py-3 text-base"
             >
-              <Sparkles className="w-4 h-4" />
-              Generate My Resume
-              <ArrowRight className="w-4 h-4" />
+              {preparing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              {preparing ? 'Fetching Company & GitHub Projects…' : 'Review Company & Projects'}
+              {!preparing && <ArrowRight className="w-4 h-4" />}
             </button>
 
-            <p className="text-center text-[11px] text-zinc-600">
-              Make sure your profile (GitHub link, skills, education) is filled in for best results.
-            </p>
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <p className="text-[11px] text-zinc-600">
+                Verify company intel & pick GitHub projects before generating.
+              </p>
+              <button
+                type="button"
+                disabled={preparing}
+                onClick={() => {
+                  if (!form.jobRole.trim() || !form.company.trim() || !form.jobDescription.trim()) {
+                    toast.error('Please fill in all three fields.')
+                    return
+                  }
+                  void startGeneration()
+                }}
+                className="text-xs text-zinc-400 hover:text-white underline underline-offset-4 whitespace-nowrap"
+              >
+                Skip review &amp; generate directly
+              </button>
+            </div>
           </form>
+        )}
+
+        {/* Human-in-the-Loop Verification Step */}
+        {!running && !done && hitlData && (
+          <div className="space-y-5 animate-slide-up">
+            <div className="card p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400">
+                    Human-in-the-Loop · Step 1 of 2
+                  </span>
+                  <h2 className="text-lg font-bold text-white mt-0.5">
+                    Verify Company Info
+                  </h2>
+                </div>
+                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-zinc-400">
+                  {hitlData.tavily_used ? 'Web search (Tavily)' : 'Fallback company context'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2 items-end">
+                <div className="flex-1 min-w-[200px]">
+                  <label htmlFor="hitl-company-name" className="label">Company Name</label>
+                  <input
+                    id="hitl-company-name"
+                    type="text"
+                    className="input"
+                    value={form.company}
+                    onChange={(e) => setForm({ ...form, company: e.target.value })}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResearchCompany}
+                  disabled={researchingCompany}
+                  className="btn-secondary text-xs py-2.5"
+                >
+                  {researchingCompany
+                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    : <RefreshCw className="w-3.5 h-3.5" />}
+                  {researchingCompany ? 'Searching…' : 'Re-search Company'}
+                </button>
+              </div>
+
+              <div>
+                <label htmlFor="hitl-company-info" className="label">
+                  Company Intel (edit if inaccurate or incomplete)
+                </label>
+                <textarea
+                  id="hitl-company-info"
+                  rows={4}
+                  className="textarea text-xs leading-relaxed"
+                  value={verifiedCompanyInfo}
+                  onChange={(e) => setVerifiedCompanyInfo(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="card p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-violet-400">
+                    Human-in-the-Loop · Step 2 of 2
+                  </span>
+                  <h2 className="text-lg font-bold text-white mt-0.5 flex items-center gap-2">
+                    <FolderGit2 className="w-4 h-4 text-violet-400" />
+                    Select Projects for Resume
+                  </h2>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    Untick existing projects or pick fetched GitHub repositories up to your max limit.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <label htmlFor="hitl-max-projects" className="text-xs text-zinc-400 whitespace-nowrap">
+                    Max projects:
+                  </label>
+                  <input
+                    id="hitl-max-projects"
+                    type="number"
+                    min={0}
+                    max={6}
+                    value={maxProjects}
+                    onChange={(e) => handleMaxProjectsChange(Number.parseInt(e.target.value || '0', 10))}
+                    className="input w-16 py-1.5 px-2 text-center font-mono text-xs"
+                  />
+                  <span className="text-xs font-mono px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-zinc-300">
+                    {totalSelectedProjects} / {maxProjects} selected
+                  </span>
+                </div>
+              </div>
+
+              {/* Saved Profile Projects */}
+              {hitlData.profile_projects.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                    Saved Profile Projects
+                  </p>
+                  <div className="space-y-2">
+                    {hitlData.profile_projects.map((proj, idx) => {
+                      const checked = selectedProfileIdx.includes(idx)
+                      const disabled = !checked && totalSelectedProjects >= maxProjects
+                      return (
+                        <label
+                          key={`${proj.name}-${idx}`}
+                          className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-emerald-500/40 bg-emerald-500/5'
+                              : disabled
+                                ? 'border-white/5 bg-white/5 opacity-55 cursor-not-allowed'
+                                : 'border-white/10 bg-white/5 hover:border-white/20'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={() => toggleProfileProject(idx)}
+                            className="mt-0.5 accent-emerald-500"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-white">{proj.name || 'Untitled Project'}</span>
+                              {proj.tech_stack && (
+                                <span className="text-[11px] font-mono text-zinc-400">{proj.tech_stack}</span>
+                              )}
+                            </div>
+                            {proj.bullets && proj.bullets.length > 0 && (
+                              <p className="text-xs text-zinc-500 mt-1 line-clamp-2">{proj.bullets[0]}</p>
+                            )}
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Fetched GitHub Repositories */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                    Fetched GitHub Repositories {hitlData.github_username ? `(@${hitlData.github_username})` : ''}
+                  </p>
+                  {hitlData.github_fetch_status === 'failed' && (
+                    <span className="text-[11px] text-amber-400">{hitlData.github_fetch_error}</span>
+                  )}
+                </div>
+
+                {hitlData.github_repos.length === 0 ? (
+                  <p className="text-xs text-zinc-500 p-3 rounded-lg border border-white/10 bg-white/5">
+                    {hitlData.github_username
+                      ? hitlData.github_fetch_error || 'No public non-fork repositories found.'
+                      : 'Add your GitHub username on your Profile page to fetch repositories.'}
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                    {hitlData.github_repos.map((repo) => {
+                      const repoKey = repo.url || repo.name
+                      const checked = selectedRepoUrls.includes(repoKey)
+                      const disabled = !checked && totalSelectedProjects >= maxProjects
+                      return (
+                        <label
+                          key={repoKey}
+                          className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-emerald-500/40 bg-emerald-500/5'
+                              : disabled
+                                ? 'border-white/5 bg-white/5 opacity-55 cursor-not-allowed'
+                                : 'border-white/10 bg-white/5 hover:border-white/20'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={() => toggleGithubRepo(repoKey)}
+                            className="mt-0.5 accent-emerald-500"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-white">{repo.name}</span>
+                              {repo.language && (
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-zinc-400">
+                                  {repo.language}
+                                </span>
+                              )}
+                              {typeof repo.stars === 'number' && repo.stars > 0 && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-amber-400">
+                                  <Star className="w-3 h-3" /> {repo.stars}
+                                </span>
+                              )}
+                              {typeof repo.relevance_score === 'number' && repo.relevance_score > 0 && (
+                                <span className="text-[10px] font-mono text-emerald-400">
+                                  JD match ({repo.relevance_score})
+                                </span>
+                              )}
+                            </div>
+                            {repo.description && (
+                              <p className="text-xs text-zinc-500 mt-1">{repo.description}</p>
+                            )}
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setHitlData(null)}
+                  className="btn-secondary text-sm"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Back
+                </button>
+                <button
+                  id="hitl-approve-generate-btn"
+                  type="button"
+                  onClick={handleApproveAndGenerate}
+                  className="btn-primary flex-1 justify-center py-2.5 text-sm"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Approve &amp; Generate Resume
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Pipeline Running */}
@@ -451,7 +827,7 @@ export default function JDResumePage() {
         )}
 
         {/* JD preview accordion */}
-        {!running && !done && form.jobDescription && (
+        {!running && !done && !hitlData && form.jobDescription && (
           <div className="mt-4">
             <button
               type="button"

@@ -74,12 +74,12 @@ def fallback_ats_audit(
     text = latex_source.lower()
     jd_words = set(re.findall(r"\b[a-zA-Z]{4,}\b", job_description.lower()))
 
-    # Check required sections
+    # Check required sections across all template header variants
     sections = {
-        "experience": bool(re.search(r"\\section\{experience\}", text, re.I)),
-        "education": bool(re.search(r"\\section\{education\}", text, re.I)),
+        "experience": bool(re.search(r"\\section\{.*experience\}", text, re.I)),
+        "education": bool(re.search(r"\\section\{.*education\}", text, re.I)),
         "skills": bool(re.search(r"\\section\{.*skill", text, re.I)),
-        "projects": bool(re.search(r"\\section\{projects\}", text, re.I)),
+        "projects": bool(re.search(r"\\section\{.*project", text, re.I)),
     }
     section_scores = {k: 25 if v else 0 for k, v in sections.items()}
     base_score = sum(section_scores.values())
@@ -124,11 +124,13 @@ def fallback_parse_jd(job_description: str, **_kwargs: Any) -> JDAnalysis:
 
     # Common tech hard skills
     _tech = [
-        "python", "java", "javascript", "typescript", "react", "node", "django",
-        "fastapi", "flask", "sql", "nosql", "mongodb", "postgresql", "redis",
-        "docker", "kubernetes", "aws", "gcp", "azure", "ci/cd", "git", "rest",
-        "graphql", "microservices", "machine learning", "pytorch", "tensorflow",
-        "spark", "kafka", "airflow", "terraform",
+        "python", "java", "javascript", "typescript", "c++", "react", "node", "next.js",
+        "django", "fastapi", "flask", "sql", "nosql", "mongodb", "postgresql", "redis",
+        "docker", "kubernetes", "aws", "gcp", "azure", "ci/cd", "git", "linux", "rest",
+        "graphql", "microservices", "machine learning", "deep learning", "nlp",
+        "computer vision", "pytorch", "tensorflow", "scikit-learn", "keras",
+        "hugging face", "transformers", "llm", "langchain", "langgraph", "rag",
+        "pandas", "numpy", "spark", "kafka", "airflow", "terraform",
     ]
     hard_skills = [s for s in _tech if s in text]
 

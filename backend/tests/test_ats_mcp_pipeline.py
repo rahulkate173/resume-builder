@@ -454,3 +454,77 @@ async def test_resume_generate_agent_falls_back_deterministically_on_persistent_
     assert "Jane Doe" in latex
     assert "Trained models" in latex
     assert "{{" not in latex
+
+
+@pytest.mark.asyncio
+async def test_summary_agent_replaces_truncated_output_with_structured_fallback(monkeypatch):
+    async def truncated_invoke(*_args, **_kwargs):
+        return "Skills: Python,"
+
+    monkeypatch.setattr(
+        jd_resume_pipeline,
+        "has_effective_gemini",
+        lambda *_args, **_kwargs: True,
+    )
+    monkeypatch.setattr(jd_resume_pipeline, "invoke_chat", truncated_invoke)
+
+    result = await jd_resume_pipeline._summary_agent(
+        company_info="Company Summary: AI research startup",
+        company="Concpt",
+        job_role="ML Engineer",
+        job_description="Looking for Python, PyTorch, and Transformers experience for LLM inference.",
+    )
+
+    assert "Skills:" in result
+    assert "Focus:" in result
+    assert "Product:" in result
+    assert not result.endswith(",")
+
+
+def test_route_jd_review_stops_stalled_fallback_loops():
+    state = {
+        "iterations": 2,
+        "prev_similarity_score": 60,
+        "review": {
+            "passed": False,
+            "ats_score": 100,
+            "similarity_score": 60,
+            "mode": "fallback",
+        },
+    }
+    assert jd_resume_pipeline._route_jd_review(state) == "compile_pdf"
+
+    # MCP mode continues up to MAX_GEN_ITER
+    mcp_state = {
+        **state,
+        "review": {**state["review"], "mode": "ats_engine_mcp"},
+    }
+    assert jd_resume_pipeline._route_jd_review(mcp_state) == "generate"
+
+
+def test_build_chat_model_disables_default_gemini3_thinking_overhead(monkeypatch):
+    captured: dict = {}
+
+    class FakeChatGoogle:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(
+        "langchain_google_genai.ChatGoogleGenerativeAI",
+        FakeChatGoogle,
+    )
+    monkeypatch.setattr(
+        llm,
+        "get_settings",
+        lambda: Settings(
+            _env_file=None,
+            debug=True,
+            gemini_api_key="AIzaSyTestKey123456",
+            gemini_model="gemini-3.5-flash",
+        ),
+    )
+
+    llm.build_chat_model(max_tokens=160)
+    assert captured["thinking_level"] == "minimal"
+    assert captured["include_thoughts"] is False
+    assert captured["max_output_tokens"] == 160

@@ -238,7 +238,63 @@ export const secretsApi = {
 }
 
 // ── JD Resume (Agentic pipeline) ──────────────────────────────────────────────
+export interface JDGitHubRepoCandidate {
+  name: string
+  description: string
+  language: string
+  topics: string[]
+  stars: number
+  url: string
+  relevance_score?: number
+}
+
+export interface JDProfileProjectCandidate {
+  name: string
+  tech_stack?: string
+  duration?: string
+  bullets?: string[]
+  link?: string
+}
+
+export interface JDPrepareResponse {
+  company: string
+  job_role: string
+  company_info: string
+  tavily_used: boolean
+  summary: string
+  github_username: string
+  github_fetch_status: string
+  github_fetch_error: string
+  github_repos: JDGitHubRepoCandidate[]
+  profile_projects: JDProfileProjectCandidate[]
+  default_max_projects: number
+}
+
+export interface JDHITLOptions {
+  verifiedCompanyInfo?: string
+  selectedProfileProjects?: JDProfileProjectCandidate[]
+  selectedGithubRepos?: JDGitHubRepoCandidate[]
+  maxProjects?: number
+}
+
 export const jdResumeApi = {
+  prepare: (jobRole: string, company: string, jobDescription: string) =>
+    api.post<JDPrepareResponse>('/jd-resume/prepare', {
+      job_role: jobRole,
+      company,
+      job_description: jobDescription,
+    }),
+
+  searchCompany: (jobRole: string, company: string, jobDescription: string) =>
+    api.post<{ company: string; company_info: string; tavily_used: boolean }>(
+      '/jd-resume/company-search',
+      {
+        job_role: jobRole,
+        company,
+        job_description: jobDescription,
+      }
+    ),
+
   /**
    * Generate resume with JD using 7-agent pipeline.
    * Returns an EventSource-compatible URL for SSE progress.
@@ -267,20 +323,36 @@ export const jdResumeApi = {
     onStep: (step: Record<string, unknown>) => void,
     signal?: AbortSignal,
     templateKey = 'executive',
+    hitlOptions?: JDHITLOptions,
   ): Promise<Record<string, unknown>> => {
     const token = useAuthStore.getState().token
+    const payload: Record<string, unknown> = {
+      job_role: jobRole,
+      company,
+      job_description: jobDescription,
+      template_key: templateKey,
+    }
+    if (hitlOptions) {
+      if (hitlOptions.verifiedCompanyInfo !== undefined) {
+        payload.verified_company_info = hitlOptions.verifiedCompanyInfo
+      }
+      if (hitlOptions.selectedProfileProjects !== undefined) {
+        payload.selected_profile_projects = hitlOptions.selectedProfileProjects
+      }
+      if (hitlOptions.selectedGithubRepos !== undefined) {
+        payload.selected_github_repos = hitlOptions.selectedGithubRepos
+      }
+      if (hitlOptions.maxProjects !== undefined) {
+        payload.max_projects = hitlOptions.maxProjects
+      }
+    }
     const resp = await fetch(`${API_BASE_URL}/jd-resume/generate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: JSON.stringify({
-        job_role: jobRole,
-        company,
-        job_description: jobDescription,
-        template_key: templateKey,
-      }),
+      body: JSON.stringify(payload),
       signal,
     })
 
