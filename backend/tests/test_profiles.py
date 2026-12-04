@@ -147,7 +147,7 @@ async def test_parse_resume_apply_updates_profile_and_leaves_missing_fields_blan
     assert resp.status_code == 200
     body = resp.json()
     assert body["applied"] is True
-    assert body["parser"] == "pymupdf"
+    assert body["parser"] == "deterministic"
     assert body["parsed"]["full_name"] == "Rahul Kate"
     assert body["parsed"]["email"] == "rahul@example.com"
     assert body["parsed"]["github_username"] == "rahulkate173"

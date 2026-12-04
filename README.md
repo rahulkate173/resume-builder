@@ -143,6 +143,14 @@ JWT_SECRET_KEY=<generated-secret>
 GEMINI_API_KEY=your-gemini-api-key
 GEMINI_MODEL=gemini-2.5-flash
 
+# Groq (small PDF parsing agent — optional)
+# Get a key at: https://console.groq.com
+# Default model: meta-llama/llama-prompt-guard-2-86m; falls back to deterministic
+# parsing if Groq rejects chat/completion. Switch to e.g. llama-3.1-8b-instant
+# for generative structuring.
+GROQ_API_KEY=your-groq-api-key
+GROQ_AGENT_MODEL=meta-llama/llama-prompt-guard-2-86m
+
 # LangSmith tracing (optional)
 LANGSMITH_TRACING=true
 LANGSMITH_API_KEY=your-langsmith-api-key

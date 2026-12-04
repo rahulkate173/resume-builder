@@ -87,6 +87,17 @@ class Settings(BaseSettings):
     github_token: Optional[str] = None
     github_personal_access_token: Optional[str] = None
 
+    # ── Groq (small PDF parsing agent) ────────────────────────────────────
+    # Get a key at: https://console.groq.com
+    groq_api_key: Optional[str] = None
+    groq_agent_model: str = "meta-llama/llama-prompt-guard-2-86m"
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_timeout_seconds: float = 30.0
+
+    @property
+    def has_groq(self) -> bool:
+        return bool(self.groq_api_key)
+
     # ── PDF / LaTeX backend ───────────────────────────────────────────────
     latex_backend: str = "latexonline"
     latex_online_url: str = "https://latexonline.cc/compile"

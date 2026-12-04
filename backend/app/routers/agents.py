@@ -223,4 +223,10 @@ async def get_model_status(current_user: dict = Depends(get_current_user)):
             "available": True,
             "description": "Rule-based heuristics — always available without API keys",
         },
+        "groq_parser": {
+            "model": settings.groq_agent_model,
+            "provider": "Groq (OpenAI-compatible endpoint)",
+            "available": settings.has_groq,
+            "description": "Small agent that structures parsed PDF data into the profile model; falls back to deterministic parsing.",
+        },
     }
