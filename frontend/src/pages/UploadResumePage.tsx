@@ -81,6 +81,7 @@ export default function UploadResumePage() {
   const [saving,    setSaving]    = useState(false)
   const [parsed,    setParsed]    = useState<ParsedProfile | null>(null)
   const [charCount, setCharCount] = useState(0)
+  const [useGroq, setUseGroq]     = useState(false)
 
   // ── Drag & Drop ─────────────────────────────────────────────────────────────
 
@@ -105,7 +106,7 @@ export default function UploadResumePage() {
     if (!file) return
     setParsing(true)
     try {
-      const { data } = await profileApi.parseResume(file)
+      const { data } = await profileApi.parseResume(file, false, useGroq)
       setParsed(data.parsed)
       setCharCount(data.char_count)
       toast.success('Resume parsed! Review and save below.')
@@ -223,6 +224,34 @@ export default function UploadResumePage() {
           {['✓ Text-selectable PDF works best', '✓ Scanned images may fail', '✓ Data stays in your profile'].map(t => (
             <span key={t} className="text-[11px] text-zinc-600">{t}</span>
           ))}
+        </div>
+
+        {/* Groq AI toggle */}
+        <div className="flex items-center justify-between p-4 rounded-xl border border-white/10 bg-white/5 mb-6">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center">
+              <FileText className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-white">Use Groq AI for structuring</p>
+              <p className="text-xs text-zinc-500">
+                Python extracts text, then Groq ({useGroq ? 'qwen/qwen3.8-27b' : 'meta-llama/llama-prompt-guard-2-86m'})
+                maps it into clean profile fields (education, experience, projects, …). Requires GROQ_API_KEY.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => setUseGroq(!useGroq)}
+            className={`relative inline-flex h-6 w-12 shrink-0 cursor-pointer rounded-full border-2 transition-colors duration-200 ease-in-out focus:outline-none ${
+              useGroq ? 'border-emerald-400' : 'border-zinc-600'
+            }`}
+            role="switch"
+            aria-checked={useGroq}
+          >
+            <span className="relative inline-block h-4 w-4 rounded-full bg-white transition-colors duration-200 ease-in-out ${
+              useGroq ? 'translate-x-6 bg-emerald-400' : 'translate-x-1 bg-zinc-500'
+            }"></span>
+          </button>
         </div>
 
         {/* Parse button */}

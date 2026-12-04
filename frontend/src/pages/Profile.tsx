@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, ExternalLink, Github, Loader2, Save, Search, Upload } from 'lucide-react'
+import { ArrowLeft, Check, ExternalLink, FileText, Github, Loader2, Save, Search, Upload } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { profileApi } from '@/api/client'
@@ -63,6 +63,7 @@ export default function Profile() {
   const [fetching, setFetching] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [useGroq, setUseGroq]     = useState(false)
   const [blankFields, setBlankFields] = useState<string[] | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -205,7 +206,7 @@ export default function Profile() {
 
     setUploading(true)
     try {
-      const { data } = await profileApi.parseResume(file, true)
+      const { data } = await profileApi.parseResume(file, true, useGroq)
       const nextProfile = data.profile || data.parsed || {}
       applyProfileData(nextProfile)
       markClean()
@@ -247,6 +248,13 @@ export default function Profile() {
             <p className="text-sm text-zinc-500 mt-1">
               Add your details manually or upload an old resume to auto-fill and save your profile. Missing fields stay blank so you can fill them in.
             </p>
+            <label className="flex items-center justify-between p-3 rounded-lg border border-white/10 bg-white/5 text-xs cursor-pointer" onClick={() => setUseGroq(!useGroq)}>
+              <span className="flex items-center gap-2">
+                <FileText className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                <span>Use Groq AI for structuring ({useGroq ? 'qwen/qwen3.8-27b' : 'meta-llama/llama-prompt-guard-2-86m'})</span>
+              </span>
+              <span className={`w-5 h-2.5 rounded-full transition-colors ${useGroq ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
+            </label>
           </div>
           <div>
             <input
