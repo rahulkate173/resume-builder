@@ -398,6 +398,7 @@ export interface JDProfileProjectCandidate {
 
 export interface JDPrepareResponse {
   company: string
+  company_url?: string
   job_role: string
   company_info: string
   tavily_used: boolean
@@ -416,6 +417,7 @@ export interface JDPrepareResponse {
 }
 
 export interface JDHITLOptions {
+  companyUrl?: string
   verifiedCompanyInfo?: string
   selectedProfileProjects?: JDProfileProjectCandidate[]
   selectedGithubRepos?: JDGitHubRepoCandidate[]
@@ -423,19 +425,21 @@ export interface JDHITLOptions {
 }
 
 export const jdResumeApi = {
-  prepare: (jobRole: string, company: string, jobDescription: string) =>
+  prepare: (jobRole: string, company: string, jobDescription: string, companyUrl?: string) =>
     api.post<JDPrepareResponse>('/jd-resume/prepare', {
       job_role: jobRole,
       company,
+      ...(companyUrl?.trim() ? { company_url: companyUrl.trim() } : {}),
       job_description: jobDescription,
     }),
 
-  searchCompany: (jobRole: string, company: string, jobDescription: string) =>
-    api.post<{ company: string; company_info: string; tavily_used: boolean }>(
+  searchCompany: (jobRole: string, company: string, jobDescription: string, companyUrl?: string) =>
+    api.post<{ company: string; company_url?: string; company_info: string; tavily_used: boolean }>(
       '/jd-resume/company-search',
       {
         job_role: jobRole,
         company,
+        ...(companyUrl?.trim() ? { company_url: companyUrl.trim() } : {}),
         job_description: jobDescription,
       }
     ),
@@ -478,6 +482,9 @@ export const jdResumeApi = {
       template_key: templateKey,
     }
     if (hitlOptions) {
+      if (hitlOptions.companyUrl !== undefined && hitlOptions.companyUrl.trim()) {
+        payload.company_url = hitlOptions.companyUrl.trim()
+      }
       if (hitlOptions.verifiedCompanyInfo !== undefined) {
         payload.verified_company_info = hitlOptions.verifiedCompanyInfo
       }
