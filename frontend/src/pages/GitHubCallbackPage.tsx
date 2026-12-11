@@ -83,20 +83,20 @@ export default function GitHubCallbackPage() {
   }, [navigate, searchParams, setTokens, setUser, token])
 
   return (
-    <div className="min-h-screen bg-[#09090B] flex items-center justify-center px-4">
+    <div className="min-h-screen bg-[var(--gf-paper)] text-[var(--gf-ink)] flex items-center justify-center px-4">
       <div className="card p-6 w-full max-w-md text-center space-y-4">
-        <div className="w-11 h-11 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center mx-auto">
+        <div className="w-11 h-11 rounded-lg bg-[var(--gf-surface-soft)] border border-[var(--gf-line)] flex items-center justify-center mx-auto">
           {errorMessage ? (
-            <AlertCircle className="w-5 h-5 text-red-400" />
+            <AlertCircle className="w-5 h-5 text-red-500" />
           ) : (
-            <Loader2 className="w-5 h-5 text-white animate-spin" />
+            <Loader2 className="w-5 h-5 text-[var(--gf-accent)] animate-spin" />
           )}
         </div>
 
         {errorMessage ? (
           <>
-            <h1 className="text-lg font-bold text-white">GitHub authorization failed</h1>
-            <p className="text-sm text-zinc-400 leading-relaxed">{errorMessage}</p>
+            <h1 className="text-lg font-bold text-[var(--gf-brand)]">GitHub authorization failed</h1>
+            <p className="text-sm text-[var(--gf-text)] leading-relaxed">{errorMessage}</p>
             <div className="flex items-center justify-center gap-3 pt-2">
               <Link to={returnTo} className="btn-primary text-xs">
                 <Github className="w-3.5 h-3.5" />
@@ -106,8 +106,8 @@ export default function GitHubCallbackPage() {
           </>
         ) : (
           <>
-            <h1 className="text-lg font-bold text-white">Completing GitHub authorization…</h1>
-            <p className="text-xs text-zinc-500">
+            <h1 className="text-lg font-bold text-[var(--gf-brand)]">Completing GitHub authorization…</h1>
+            <p className="text-xs text-[var(--gf-muted)]">
               Validating OAuth state and securing your session.
             </p>
           </>

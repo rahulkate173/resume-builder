@@ -318,15 +318,18 @@ export default function JDResumePage() {
       <div className="max-w-3xl mx-auto">
 
         {/* Header */}
-        <div className="mb-10 text-center">
-          <h1 className="text-3xl sm:text-4xl font-black text-white mb-3 tracking-tight">
-            Create Resume with&nbsp;
-            <span className="bg-gradient-to-r from-violet-400 to-cyan-400 bg-clip-text text-transparent">
+        <div className="mb-8 border-b border-[var(--gf-line)] pb-6">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--gf-accent)]">
+            LANGGRAPH 7-AGENT PIPELINE
+          </span>
+          <h1 className="text-3xl sm:text-4xl font-bold text-[var(--gf-brand)] mt-1.5 mb-2 tracking-tight">
+            Create Resume with{' '}
+            <span className="text-[var(--gf-accent)]">
               Job Description
             </span>
           </h1>
-          <p className="text-zinc-500 text-sm max-w-xl mx-auto leading-relaxed">
-            Tailor your saved profile to a job description and choose the resume format you prefer.
+          <p className="text-[var(--gf-text)] text-sm max-w-xl leading-relaxed">
+            Tailor your saved profile and synced GitHub repositories to a target role with live ATS verification.
           </p>
         </div>
 
@@ -536,11 +539,11 @@ export default function JDResumePage() {
             <div className="card p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-violet-400">
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-[var(--gf-accent)]">
                     Human-in-the-Loop · Step 2 of 2
                   </span>
-                  <h2 className="text-lg font-bold text-white mt-0.5 flex items-center gap-2">
-                    <FolderGit2 className="w-4 h-4 text-violet-400" />
+                  <h2 className="text-lg font-bold text-[var(--gf-brand)] mt-0.5 flex items-center gap-2">
+                    <FolderGit2 className="w-4 h-4 text-[var(--gf-accent)]" />
                     Select Projects for Resume
                   </h2>
                   <p className="text-xs text-zinc-500 mt-0.5">

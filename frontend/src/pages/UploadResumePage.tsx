@@ -147,22 +147,19 @@ export default function UploadResumePage() {
       <div className="max-w-3xl mx-auto">
 
         {/* Header */}
-        <div className="mb-8">
-          <button onClick={() => navigate('/dashboard')} className="btn-ghost text-xs mb-5">
+        <div className="mb-8 pb-5 border-b border-[var(--gf-line)]">
+          <button onClick={() => navigate('/dashboard')} className="btn-ghost text-xs mb-4">
             <ChevronLeft className="w-3.5 h-3.5" /> Dashboard
           </button>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-emerald-500/30
-                          bg-emerald-500/5 text-xs font-mono text-emerald-400 mb-4">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded border border-[var(--gf-line)]
+                          bg-[var(--gf-surface)] text-[10px] font-mono uppercase tracking-[0.12em] text-[var(--gf-accent)] mb-3">
             <Upload className="w-3 h-3" />
             Import Existing Resume
           </div>
-          <h1 className="text-3xl font-black text-white mb-2 tracking-tight">
-            Upload Your&nbsp;
-            <span className="bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
-              Resume
-            </span>
+          <h1 className="text-3xl font-bold text-[var(--gf-brand)] mb-2 tracking-tight">
+            Upload Your Resume
           </h1>
-          <p className="text-zinc-500 text-sm leading-relaxed">
+          <p className="text-[var(--gf-text)] text-sm leading-relaxed">
             Upload your existing PDF resume — PyMuPDF extracts your text &amp; links and maps them straight to your profile with zero AI tokens.
             Review, then save to your profile with one click.
           </p>
@@ -178,10 +175,10 @@ export default function UploadResumePage() {
           onClick={() => fileRef.current?.click()}
           className={`card p-10 cursor-pointer text-center transition-all duration-200 mb-4
             ${dragging
-              ? 'border-emerald-500/60 bg-emerald-500/5 scale-[1.01]'
+              ? 'border-[var(--gf-accent)] bg-[var(--gf-accent-soft)] scale-[1.01]'
               : file
-                ? 'border-emerald-500/30 bg-emerald-500/5'
-                : 'border-dashed hover:border-white/20 hover:bg-white/3'
+                ? 'border-[var(--gf-accent)] bg-[var(--gf-accent-soft)]'
+                : 'border-dashed hover:border-[var(--gf-line-strong)]'
             }`}
         >
           <input
@@ -194,49 +191,49 @@ export default function UploadResumePage() {
 
           {file ? (
             <div className="flex flex-col items-center gap-3">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/30
+              <div className="w-14 h-14 rounded-xl bg-[var(--gf-accent-soft)] border border-[var(--gf-accent)]/30
                               flex items-center justify-center">
-                <FileText className="w-7 h-7 text-emerald-400" />
+                <FileText className="w-7 h-7 text-[var(--gf-accent)]" />
               </div>
               <div>
-                <p className="font-semibold text-white">{file.name}</p>
-                <p className="text-xs text-zinc-500 mt-0.5">
+                <p className="font-semibold text-[var(--gf-brand)]">{file.name}</p>
+                <p className="text-xs text-[var(--gf-muted)] mt-0.5 font-mono">
                   {(file.size / 1024).toFixed(0)} KB · Click to change
                 </p>
               </div>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3">
-              <div className="w-14 h-14 rounded-2xl bg-white/5 border border-white/10
+              <div className="w-14 h-14 rounded-xl bg-[var(--gf-surface-muted)] border border-[var(--gf-line)]
                               flex items-center justify-center">
-                <Upload className="w-7 h-7 text-zinc-500" />
+                <Upload className="w-7 h-7 text-[var(--gf-muted)]" />
               </div>
               <div>
-                <p className="font-medium text-zinc-300">
-                  Drop your resume here, or <span className="text-emerald-400">browse</span>
+                <p className="font-medium text-[var(--gf-ink)]">
+                  Drop your resume here, or <span className="text-[var(--gf-accent)]">browse</span>
                 </p>
-                <p className="text-xs text-zinc-600 mt-1">PDF or .txt · max 5 MB</p>
+                <p className="text-xs text-[var(--gf-muted)] mt-1 font-mono">PDF or .txt · max 5 MB</p>
               </div>
             </div>
           )}
         </div>
 
         {/* Tips */}
-        <div className="flex flex-wrap gap-2 mb-6">
+        <div className="flex flex-wrap gap-3 mb-6">
           {['✓ Text-selectable PDF works best', '✓ Scanned images may fail', '✓ Data stays in your profile'].map(t => (
-            <span key={t} className="text-[11px] text-zinc-600">{t}</span>
+            <span key={t} className="text-[11px] font-mono text-[var(--gf-muted)]">{t}</span>
           ))}
         </div>
 
         {/* Groq AI toggle */}
-        <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-white/10 bg-white/5 mb-6">
+        <div className="card flex items-center justify-between gap-4 p-4 mb-6">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center">
-              <FileText className="w-4 h-4 text-emerald-400" />
+            <div className="w-8 h-8 rounded-lg bg-[var(--gf-surface-muted)] border border-[var(--gf-line)] flex items-center justify-center">
+              <FileText className="w-4 h-4 text-[var(--gf-accent)]" />
             </div>
             <div>
-              <p className="text-sm font-semibold text-white">Use Groq AI for structuring</p>
-              <p className="text-xs text-zinc-500">
+              <p className="text-sm font-semibold text-[var(--gf-brand)]">Use Groq AI for structuring</p>
+              <p className="text-xs text-[var(--gf-muted)]">
                 {useGroq
                   ? 'Python extracts text, then Groq AI structures it into clean profile fields (education, experience, projects, …). Uses your Secrets Groq key or server GROQ_API_KEY.'
                   : 'Off — deterministic Python (PyMuPDF) parser maps text & links with zero AI tokens. Enable to structure with Groq AI.'}
@@ -247,7 +244,7 @@ export default function UploadResumePage() {
             type="button"
             onClick={() => setUseGroq(!useGroq)}
             className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ease-in-out focus:outline-none ${
-              useGroq ? 'bg-emerald-500' : 'bg-zinc-500'
+              useGroq ? 'bg-[var(--gf-accent)]' : 'bg-zinc-500'
             }`}
             role="switch"
             aria-checked={useGroq}
@@ -279,13 +276,13 @@ export default function UploadResumePage() {
         {parsing && (
           <div className="card p-6 mb-8 animate-slide-up">
             <div className="flex items-center gap-3 mb-4">
-              <Loader2 className="w-5 h-5 text-violet-400 animate-spin" />
-              <span className="text-sm font-medium text-white">Extracting your resume with PyMuPDF…</span>
+              <Loader2 className="w-5 h-5 text-[var(--gf-accent)] animate-spin" />
+              <span className="text-sm font-medium text-[var(--gf-brand)]">Extracting your resume with PyMuPDF…</span>
             </div>
             <div className="space-y-2">
               {['Extracting text & hyperlinks from PDF…', 'Detecting resume sections…', 'Mapping fields to your profile…', 'Leaving missing fields blank for manual edit…'].map((s, i) => (
-                <div key={i} className="flex items-center gap-2 text-xs text-zinc-500">
-                  <div className="w-1.5 h-1.5 rounded-full bg-violet-500/50" />
+                <div key={i} className="flex items-center gap-2 text-xs text-[var(--gf-muted)]">
+                  <div className="w-1.5 h-1.5 rounded-full bg-[var(--gf-accent)]" />
                   {s}
                 </div>
               ))}

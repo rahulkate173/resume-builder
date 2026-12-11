@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { healthApi } from '@/api/client'
 import { useAuthStore } from '@/store/useAuthStore'
+import { applyDocumentTheme, readStoredDarkTheme } from '@/utils/theme'
 import Landing from '@/pages/Landing'
 import Login from '@/pages/Login'
 import Register from '@/pages/Register'
@@ -30,6 +31,10 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
 function AppRoutes() {
   const location = useLocation()
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('checking')
+
+  useLayoutEffect(() => {
+    applyDocumentTheme(readStoredDarkTheme())
+  }, [location.pathname])
 
   // Visiting the landing or sign-in page sends a lightweight health request to
   // Render. On a sleeping instance, the request itself triggers startup; retry
