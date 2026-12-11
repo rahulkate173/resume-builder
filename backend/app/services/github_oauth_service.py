@@ -1325,6 +1325,28 @@ async def disconnect_github_oauth(
         },
     )
 
+    # Clear cached GitHub repo briefs/sync state from profile and Supermemory
+    try:
+        await db.profiles.update_one(
+            {"user_id": user_id},
+            {
+                "$set": {
+                    "github_sync_state": {},
+                    "github_synced_repos": [],
+                    "updated_at": now,
+                }
+            },
+        )
+    except Exception:
+        pass
+
+    try:
+        from app.services.supermemory_service import delete_user_repo_memories
+
+        await delete_user_repo_memories(user_id)
+    except Exception:
+        pass
+
     msg = (
         "GitHub disconnected, encrypted token removed, and selected private repository list cleared."
         if revoked_remotely

@@ -102,6 +102,16 @@ class Settings(BaseSettings):
     github_oauth_repo_scope: str = "repo"
     github_oauth_state_ttl_seconds: int = 600
 
+    # ── Supermemory (GitHub Repo Semantic Caching) ────────────────────────
+    supermemory_api_key: Optional[str] = None
+    supermemory_base_url: str = "https://api.supermemory.ai"
+
+    @field_validator("supermemory_base_url", mode="after")
+    @classmethod
+    def _normalize_supermemory_base_url(cls, value: str) -> str:
+        cleaned = (value or "").strip().rstrip("/")
+        return cleaned or "https://api.supermemory.ai"
+
     # ── Groq (small PDF parsing agent) ────────────────────────────────────
     # Get a key at: https://console.groq.com
     groq_api_key: Optional[str] = None
@@ -238,6 +248,10 @@ class Settings(BaseSettings):
             (self.github_client_id or "").strip()
             and (self.github_client_secret or "").strip()
         )
+
+    @property
+    def has_supermemory(self) -> bool:
+        return bool((self.supermemory_api_key or "").strip())
 
     @property
     def ai_available(self) -> bool:
