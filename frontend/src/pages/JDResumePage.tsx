@@ -4,10 +4,11 @@ import {
   Search, Building2, Sparkles, ArrowRight,
   CheckCircle2, Loader2, AlertCircle, MinusCircle,
   ChevronDown, X, ExternalLink, Download, RefreshCw,
-  FolderGit2, ArrowLeft, Star, Lock
+  FolderGit2, ArrowLeft, Star, Lock, Globe
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
+  extractApiErrorMessage,
   jdResumeApi,
   resumeApi,
   type JDGitHubRepoCandidate,
@@ -67,6 +68,7 @@ export default function JDResumePage() {
   const [form, setForm] = useState({
     jobRole: '',
     company: '',
+    companyUrl: '',
     jobDescription: '',
     templateKey: 'executive',
   })
@@ -158,10 +160,12 @@ export default function JDResumePage() {
 
     setPreparing(true)
     try {
+      const cleanedUrl = form.companyUrl.trim() || undefined
       const { data } = await jdResumeApi.prepare(
         form.jobRole,
         form.company,
         form.jobDescription,
+        cleanedUrl,
       )
       const initialMax = Math.max(0, Math.min(6, data.default_max_projects ?? 2))
       const profIndices: number[] = []
@@ -179,8 +183,7 @@ export default function JDResumePage() {
       setSelectedProfileIdx(profIndices)
       setSelectedRepoUrls(repoUrls)
     } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
-      toast.error(detail || 'Failed to fetch company info and GitHub repositories.')
+      toast.error(extractApiErrorMessage(err, 'Failed to fetch company info and GitHub repositories.'))
     } finally {
       setPreparing(false)
     }
@@ -193,16 +196,18 @@ export default function JDResumePage() {
     }
     setResearchingCompany(true)
     try {
+      const cleanedUrl = form.companyUrl.trim() || undefined
       const { data } = await jdResumeApi.searchCompany(
         form.jobRole,
         form.company,
         form.jobDescription,
+        cleanedUrl,
       )
       setVerifiedCompanyInfo(data.company_info)
-      setHitlData((prev) => prev ? { ...prev, company: data.company, tavily_used: data.tavily_used } : prev)
+      setHitlData((prev) => prev ? { ...prev, company: data.company, company_url: data.company_url, tavily_used: data.tavily_used } : prev)
       toast.success(`Updated company info for ${data.company}.`)
-    } catch {
-      toast.error('Could not re-search company info.')
+    } catch (err: unknown) {
+      toast.error(extractApiErrorMessage(err, 'Could not re-search company info.'))
     } finally {
       setResearchingCompany(false)
     }
@@ -255,6 +260,7 @@ export default function JDResumePage() {
       (repo) => selectedRepoUrls.includes(repo.url || repo.name)
     )
     await startGeneration({
+      ...(form.companyUrl.trim() ? { companyUrl: form.companyUrl.trim() } : {}),
       verifiedCompanyInfo: verifiedCompanyInfo.trim() || `${form.company} — ${form.jobRole}`,
       selectedProfileProjects: chosenProfileProjects,
       selectedGithubRepos: chosenGithubRepos,
@@ -364,6 +370,30 @@ export default function JDResumePage() {
               </p>
             </div>
 
+            {/* Company Website URL (optional) */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="jd-company-url" className="label mb-0">
+                  Company Website URL
+                </label>
+                <span className="text-[11px] text-zinc-500">Optional</span>
+              </div>
+              <div className="relative">
+                <Globe className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-600" />
+                <input
+                  id="jd-company-url"
+                  type="url"
+                  className="input pl-9"
+                  placeholder="https://stripe.com (optional)"
+                  value={form.companyUrl}
+                  onChange={(e) => setForm({ ...form, companyUrl: e.target.value })}
+                />
+              </div>
+              <p className="text-[11px] text-zinc-600 mt-1">
+                Optionally focus Tavily company research on the official website; leave blank to search by company name.
+              </p>
+            </div>
+
             {/* Resume format */}
             <div>
               <label htmlFor="jd-template" className="label">Resume Format</label>
@@ -423,7 +453,8 @@ export default function JDResumePage() {
                     toast.error('Please fill in all three fields.')
                     return
                   }
-                  void startGeneration()
+                  const cleanedUrl = form.companyUrl.trim()
+                  void startGeneration(cleanedUrl ? { companyUrl: cleanedUrl } : undefined)
                 }}
                 className="text-xs text-zinc-400 hover:text-white underline underline-offset-4 whitespace-nowrap"
               >
@@ -452,7 +483,7 @@ export default function JDResumePage() {
               </div>
 
               <div className="flex flex-wrap gap-2 items-end">
-                <div className="flex-1 min-w-[200px]">
+                <div className="flex-1 min-w-[180px]">
                   <label htmlFor="hitl-company-name" className="label">Company Name</label>
                   <input
                     id="hitl-company-name"
@@ -460,6 +491,19 @@ export default function JDResumePage() {
                     className="input"
                     value={form.company}
                     onChange={(e) => setForm({ ...form, company: e.target.value })}
+                  />
+                </div>
+                <div className="flex-1 min-w-[200px]">
+                  <label htmlFor="hitl-company-url" className="label">
+                    Company Website URL <span className="text-zinc-500 font-normal">(optional)</span>
+                  </label>
+                  <input
+                    id="hitl-company-url"
+                    type="url"
+                    className="input"
+                    placeholder="https://company.com"
+                    value={form.companyUrl}
+                    onChange={(e) => setForm({ ...form, companyUrl: e.target.value })}
                   />
                 </div>
                 <button

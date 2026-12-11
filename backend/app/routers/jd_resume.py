@@ -5,12 +5,15 @@ JD-Based Resume Generation endpoint with SSE streaming.
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import re
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import get_settings
 from app.core.database import get_db
@@ -24,21 +27,63 @@ from app.agents.jd_resume_pipeline import (
 router = APIRouter(prefix="/api/v1/jd-resume", tags=["jd-resume"])
 
 
+def _normalize_optional_company_url(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", cleaned) and not cleaned.lower().startswith(
+        ("http://", "https://")
+    ):
+        raise ValueError("Company website URL must use http:// or https://.")
+    if not cleaned.lower().startswith(("http://", "https://")):
+        cleaned = f"https://{cleaned}"
+    parsed = urlparse(cleaned)
+    hostname = (parsed.hostname or "").strip().lower()
+    if parsed.scheme not in ("http", "https") or not hostname or parsed.fragment:
+        raise ValueError("Please enter a valid company website URL (e.g. https://stripe.com).")
+    if hostname in ("localhost",) or hostname.endswith(".local"):
+        raise ValueError("Company website URL must be a public web domain.")
+    try:
+        ip = ipaddress.ip_address(hostname)
+        if not ip.is_global:
+            raise ValueError("Company website URL must be a public web domain.")
+    except ValueError as exc:
+        if "public web domain" in str(exc):
+            raise
+        if "." not in hostname:
+            raise ValueError("Please enter a valid company website domain (e.g. https://stripe.com).")
+    return cleaned.rstrip("/")
+
+
 class JDPrepareRequest(BaseModel):
     job_role:        str = Field(..., min_length=1, max_length=200)
     company:         str = Field(..., min_length=1, max_length=200)
+    company_url:     Optional[str] = Field(default=None, max_length=512)
     job_description: str = Field(..., min_length=10, max_length=10000)
+
+    @field_validator("company_url", mode="before")
+    @classmethod
+    def validate_company_url(cls, value: Any) -> Optional[str]:
+        return _normalize_optional_company_url(value)
 
 
 class JDResumeRequest(BaseModel):
     job_role:                  str = Field(..., min_length=1, max_length=200)
     company:                   str = Field(..., min_length=1, max_length=200)
+    company_url:               Optional[str] = Field(default=None, max_length=512)
     job_description:           str = Field(..., min_length=10, max_length=10000)
     template_key:              str = "executive"
     verified_company_info:     Optional[str] = Field(default=None, max_length=2000)
     selected_profile_projects: Optional[list[dict[str, Any]]] = None
     selected_github_repos:     Optional[list[dict[str, Any]]] = None
     max_projects:              int = Field(default=2, ge=0, le=6)
+
+    @field_validator("company_url", mode="before")
+    @classmethod
+    def validate_company_url(cls, value: Any) -> Optional[str]:
+        return _normalize_optional_company_url(value)
 
 
 # ── POST /jd-resume/prepare (HITL pre-flight discovery) ───────────────────────
@@ -62,6 +107,7 @@ async def prepare_jd_resume(
         job_description=body.job_description,
         profile=profile,
         user_id=user_id,
+        company_url=body.company_url,
     )
 
 
@@ -72,15 +118,17 @@ async def research_company_for_jd(
     body: JDPrepareRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """Re-run web search for a refined company name during HITL verification."""
+    """Re-run web search for a refined company name / website URL during HITL verification."""
     _ = current_user
     company_info = await _web_search_agent(
         body.job_role,
         body.company,
         body.job_description,
+        company_url=body.company_url,
     )
     return {
         "company": body.company,
+        "company_url": body.company_url or "",
         "company_info": company_info,
         "tavily_used": bool(get_settings().has_tavily),
     }
@@ -118,6 +166,7 @@ async def generate_jd_resume(
                 profile=profile,
                 user_id=user_id,
                 template_key=body.template_key,
+                company_url=body.company_url,
                 verified_company_info=body.verified_company_info,
                 selected_profile_projects=body.selected_profile_projects,
                 selected_github_repos=body.selected_github_repos,

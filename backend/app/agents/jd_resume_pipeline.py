@@ -24,6 +24,7 @@ import re
 from datetime import datetime, timezone
 from textwrap import dedent
 from typing import Any, AsyncGenerator, Optional, TypedDict
+from urllib.parse import urlparse
 
 import httpx
 from langgraph.graph import END, START, StateGraph
@@ -108,24 +109,71 @@ class JDPipelineResult:
 # AGENT 1 — Web Search (Tavily)
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def _web_search_agent(job_role: str, company: str, job_description: str) -> str:
+def _extract_company_domain(company_url: Optional[str]) -> str:
+    if not company_url or not isinstance(company_url, str):
+        return ""
+    cleaned = company_url.strip()
+    if not cleaned:
+        return ""
+    if not cleaned.lower().startswith(("http://", "https://")):
+        cleaned = f"https://{cleaned}"
+    parsed = urlparse(cleaned)
+    return (parsed.hostname or "").strip().lower().removeprefix("www.")
+
+
+async def _web_search_agent(
+    job_role: str,
+    company: str,
+    job_description: str,
+    company_url: Optional[str] = None,
+) -> str:
     """Search Tavily for specific company engineering/product context within a tight token budget."""
+    cleaned_url = (company_url or "").strip() or None
+    domain = _extract_company_domain(cleaned_url)
+    fallback_ctx = (
+        f"Company: {company} ({cleaned_url}). Role: {job_role}."
+        if cleaned_url
+        else f"Company: {company}. Role: {job_role}."
+    )
     if not settings.has_tavily:
-        return f"Company: {company}. Role: {job_role}."
+        return fallback_ctx
 
     try:
-        tavily_search = TavilySearch(
-            max_results=3,
-            topic="general",
-            include_answer=True,
-            include_raw_content=False,
-            search_depth="basic",
+        tavily_kwargs: dict[str, Any] = {
+            "max_results": 3,
+            "topic": "general",
+            "include_answer": True,
+            "include_raw_content": False,
+            "search_depth": "basic",
+        }
+        if domain:
+            tavily_kwargs["include_domains"] = [domain]
+
+        tavily_search = TavilySearch(**tavily_kwargs)
+        query = (
+            f"{company} {domain} {job_role} engineering tech stack core products"
+            if domain
+            else f"{company} {job_role} engineering tech stack core products"
         )
-        data = tavily_search.invoke(
-            {"query": f"{company} {job_role} engineering tech stack core products"}
-        )
+        data = tavily_search.invoke({"query": query})
         answer = " ".join(str(data.get("answer") or "").split())[:350]
         results = data.get("results") or []
+
+        # If domain-restricted search returned nothing, retry once without domain filter
+        if domain and not answer and not results:
+            general_search = TavilySearch(
+                max_results=3,
+                topic="general",
+                include_answer=True,
+                include_raw_content=False,
+                search_depth="basic",
+            )
+            data = general_search.invoke(
+                {"query": f"{company} {cleaned_url} {job_role} engineering tech stack core products"}
+            )
+            answer = " ".join(str(data.get("answer") or "").split())[:350]
+            results = data.get("results") or []
+
         snippets = "\n".join(
             f"- {str(r.get('title') or '').strip()[:80]}: {' '.join(str(r.get('content') or '').split())[:160]}"
             for r in results[:2]
@@ -137,7 +185,7 @@ async def _web_search_agent(job_role: str, company: str, job_description: str) -
     except Exception:
         pass
 
-    return f"Company: {company}. Role: {job_role}."
+    return fallback_ctx
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -568,6 +616,7 @@ class JDPipelineState(TypedDict, total=False):
     pdf_error: str
     resume_id: Optional[str]
     verified_company_info: Optional[str]
+    company_url: Optional[str]
     selected_profile_projects: Optional[list[dict]]
     selected_github_repos: Optional[list[dict]]
     max_projects: int
@@ -596,6 +645,7 @@ async def _search_company(state: JDPipelineState) -> dict:
             state["job_role"],
             state["company"],
             state["job_description"],
+            company_url=state.get("company_url"),
         )
     }
 
@@ -1291,6 +1341,7 @@ def _initial_jd_state(
     user_id: str,
     template_key: str,
     *,
+    company_url: Optional[str] = None,
     verified_company_info: Optional[str] = None,
     selected_profile_projects: Optional[list[dict]] = None,
     selected_github_repos: Optional[list[dict]] = None,
@@ -1299,6 +1350,7 @@ def _initial_jd_state(
     return {
         "job_role": job_role,
         "company": company,
+        "company_url": (company_url or "").strip() or None,
         "job_description": job_description,
         "profile": profile,
         "user_id": user_id,
@@ -1317,10 +1369,16 @@ async def prepare_jd_hitl_preview(
     profile: dict,
     user_id: str,
     max_repos: int = 20,
+    company_url: Optional[str] = None,
 ) -> dict:
     """Run company web search + GitHub repo discovery for Human-in-the-Loop review."""
     async with use_user_gemini_context(user_id):
-        company_info = await _web_search_agent(job_role, company, job_description)
+        company_info = await _web_search_agent(
+            job_role,
+            company,
+            job_description,
+            company_url=company_url,
+        )
         summary = await _summary_agent(company_info, company, job_role, job_description)
 
     github_value = profile.get("github_username") or profile.get("github") or ""
@@ -1369,6 +1427,7 @@ async def prepare_jd_hitl_preview(
     effective_status = "completed" if authorized_repos and gh_status != "completed" else gh_status
     return {
         "company": company,
+        "company_url": (company_url or "").strip(),
         "job_role": job_role,
         "company_info": company_info,
         "tavily_used": bool(settings.has_tavily),
@@ -1409,6 +1468,7 @@ async def run_jd_pipeline(
     user_id: str,
     template_key: str = "executive",
     *,
+    company_url: Optional[str] = None,
     verified_company_info: Optional[str] = None,
     selected_profile_projects: Optional[list[dict]] = None,
     selected_github_repos: Optional[list[dict]] = None,
@@ -1424,6 +1484,7 @@ async def run_jd_pipeline(
                 profile,
                 user_id,
                 template_key,
+                company_url=company_url,
                 verified_company_info=verified_company_info,
                 selected_profile_projects=selected_profile_projects,
                 selected_github_repos=selected_github_repos,
@@ -1441,6 +1502,7 @@ async def run_jd_pipeline_stream(
     user_id: str,
     template_key: str = "executive",
     *,
+    company_url: Optional[str] = None,
     verified_company_info: Optional[str] = None,
     selected_profile_projects: Optional[list[dict]] = None,
     selected_github_repos: Optional[list[dict]] = None,
@@ -1454,6 +1516,7 @@ async def run_jd_pipeline_stream(
         profile,
         user_id,
         template_key,
+        company_url=company_url,
         verified_company_info=verified_company_info,
         selected_profile_projects=selected_profile_projects,
         selected_github_repos=selected_github_repos,
@@ -1527,12 +1590,14 @@ async def run_jd_pipeline_stream(
                             status=review_status,
                         ).to_dict()
                 elif node == "web_search":
+                    cleaned_url = (state.get("company_url") or "").strip()
+                    target_label = f"{company} ({cleaned_url})" if cleaned_url else company
                     yield JDPipelineStep(
                         "web_search",
                         (
-                            f"⚠️ Web search skipped; using the job description for {company}."
+                            f"⚠️ Web search skipped; using the job description for {target_label}."
                             if not settings.has_tavily
-                            else f"🔍 Searching the web for {company}…"
+                            else f"🔍 Searching the web for {target_label}…"
                         ),
                         5,
                         status="completed" if settings.has_tavily else "skipped",

@@ -167,3 +167,120 @@ async def test_run_jd_pipeline_honors_hitl_verified_company_and_selected_project
     ]
     assert "slm-confidence" in result.final_latex
     assert "Old Proj 1" not in result.final_latex
+
+
+@pytest.mark.asyncio
+async def test_company_url_optional_and_passed_to_tavily_web_search(client, monkeypatch):
+    from types import SimpleNamespace
+
+    headers = await _register_user(client)
+    seen_calls: list[dict] = []
+
+    async def fake_web_search(job_role, company, job_description, company_url=None):
+        seen_calls.append(
+            {"job_role": job_role, "company": company, "company_url": company_url}
+        )
+        return f"Company Summary: {company} ({company_url or 'no-url'})"
+
+    monkeypatch.setattr(jd_resume_pipeline, "_web_search_agent", fake_web_search)
+    monkeypatch.setattr("app.routers.jd_resume._web_search_agent", fake_web_search)
+    monkeypatch.setattr(
+        jd_resume_pipeline,
+        "_summary_agent",
+        AsyncMock(return_value="Skills: Python\nFocus: Backend\nProduct: Payments"),
+    )
+    monkeypatch.setattr(
+        jd_resume_pipeline,
+        "_github_repo_agent",
+        AsyncMock(return_value=([], "skipped", "")),
+    )
+
+    # 1) With optional company_url supplied (normalized cleanly)
+    prep_with_url = await client.post(
+        "/api/v1/jd-resume/prepare",
+        headers=headers,
+        json={
+            "job_role": "Backend Engineer",
+            "company": "Stripe",
+            "company_url": "stripe.com",
+            "job_description": "Build distributed Python and Go payment APIs.",
+        },
+    )
+    assert prep_with_url.status_code == 200
+    assert prep_with_url.json()["company_url"] == "https://stripe.com"
+    assert seen_calls[-1]["company"] == "Stripe"
+    assert seen_calls[-1]["company_url"] == "https://stripe.com"
+
+    # 2) Without company_url (empty string allowed & does not block research)
+    search_no_url = await client.post(
+        "/api/v1/jd-resume/company-search",
+        headers=headers,
+        json={
+            "job_role": "Backend Engineer",
+            "company": "Stripe",
+            "company_url": "   ",
+            "job_description": "Build distributed Python and Go payment APIs.",
+        },
+    )
+    assert search_no_url.status_code == 200
+    assert search_no_url.json()["company_url"] == ""
+    assert seen_calls[-1]["company_url"] is None
+
+    # 3) Invalid/unsafe URL scheme or local host rejected cleanly
+    bad_url = await client.post(
+        "/api/v1/jd-resume/prepare",
+        headers=headers,
+        json={
+            "job_role": "Backend Engineer",
+            "company": "Stripe",
+            "company_url": "http://localhost:8000",
+            "job_description": "Build distributed Python and Go payment APIs.",
+        },
+    )
+    assert bad_url.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_web_search_agent_passes_company_name_and_optional_url_to_tavily(monkeypatch):
+    from types import SimpleNamespace
+
+    tavily_inits: list[dict] = []
+    tavily_queries: list[str] = []
+
+    class FakeTavilySearch:
+        def __init__(self, **kwargs):
+            tavily_inits.append(kwargs)
+
+        def invoke(self, payload):
+            tavily_queries.append(payload["query"])
+            return {
+                "answer": "Stripe builds programmable financial infrastructure.",
+                "results": [
+                    {"title": "Stripe Engineering", "content": "Ruby, Go, Python, and high-scale ledger APIs."}
+                ],
+            }
+
+    monkeypatch.setattr(jd_resume_pipeline, "settings", SimpleNamespace(has_tavily=True))
+    monkeypatch.setattr(jd_resume_pipeline, "TavilySearch", FakeTavilySearch)
+
+    intel = await jd_resume_pipeline._web_search_agent(
+        "Backend Engineer",
+        "Stripe",
+        "Build Python payment APIs.",
+        company_url="https://www.stripe.com",
+    )
+    assert tavily_inits[0]["include_domains"] == ["stripe.com"]
+    assert "Stripe" in tavily_queries[0]
+    assert "stripe.com" in tavily_queries[0]
+    assert "programmable financial infrastructure" in intel
+
+    # Without company_url, searches cleanly by company name without include_domains
+    intel_no_url = await jd_resume_pipeline._web_search_agent(
+        "Backend Engineer",
+        "Stripe",
+        "Build Python payment APIs.",
+    )
+    assert "include_domains" not in tavily_inits[1]
+    assert "Stripe" in tavily_queries[1]
+    assert "programmable financial infrastructure" in intel_no_url
+

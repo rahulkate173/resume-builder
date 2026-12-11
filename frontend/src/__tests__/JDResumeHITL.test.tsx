@@ -122,4 +122,64 @@ describe('JDResumePage Human-in-the-Loop verification', () => {
       'gh-ocr-repo',
     ])
   })
+
+  it('passes optional company website URL when provided and allows generation without one', async () => {
+    const prepareSpy = vi.spyOn(jdResumeApi, 'prepare').mockResolvedValue({
+      data: {
+        company: 'Stripe',
+        company_url: 'https://stripe.com',
+        job_role: 'Backend Engineer',
+        company_info: 'Stripe builds financial infrastructure.',
+        tavily_used: true,
+        summary: 'Skills: Python, Go',
+        github_username: '',
+        github_fetch_status: 'skipped',
+        github_fetch_error: '',
+        profile_projects: [],
+        github_repos: [],
+        default_max_projects: 2,
+      },
+    } as any)
+
+    const streamSpy = vi.spyOn(jdResumeApi, 'streamGenerate').mockResolvedValue({
+      type: 'done',
+      resume_id: 'res-url-1',
+      review_score: 90,
+      iterations: 1,
+      pdf_success: true,
+      repos_used: 0,
+    })
+
+    render(
+      <BrowserRouter>
+        <JDResumePage />
+      </BrowserRouter>
+    )
+
+    fireEvent.change(screen.getByLabelText(/job role/i), { target: { value: 'Backend Engineer' } })
+    fireEvent.change(screen.getByLabelText(/company name/i), { target: { value: 'Stripe' } })
+    fireEvent.change(screen.getByLabelText(/company website url/i), {
+      target: { value: 'https://stripe.com' },
+    })
+    fireEvent.change(screen.getByLabelText(/job description/i), {
+      target: { value: 'Build reliable distributed payment APIs in Python and Go.' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /review company & projects/i }))
+
+    await waitFor(() => {
+      expect(prepareSpy).toHaveBeenCalledWith(
+        'Backend Engineer',
+        'Stripe',
+        'Build reliable distributed payment APIs in Python and Go.',
+        'https://stripe.com'
+      )
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /approve & generate resume/i }))
+    await waitFor(() => {
+      expect(streamSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(streamSpy.mock.calls[0][6]?.companyUrl).toBe('https://stripe.com')
+  })
 })
