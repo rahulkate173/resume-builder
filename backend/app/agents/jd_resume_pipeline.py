@@ -38,6 +38,12 @@ from app.services.ats_mcp_service import (
     evaluate_resume_with_ats_mcp,
 )
 from app.services.github_mcp_service import fetch_github_repos
+from app.services.github_oauth_service import (
+    enrich_selected_github_repos_for_generation,
+    get_github_oauth_status,
+    get_selected_authorized_repos_for_jd,
+    sanitize_repo_context_text,
+)
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
     has_effective_gemini,
@@ -432,14 +438,19 @@ def _profile_with_github_projects(
         if repo.get("url") and repo.get("url") in existing_links:
             continue
         topics = repo.get("topics") or []
+        languages = repo.get("languages") or (
+            [repo.get("language", "")] if repo.get("language") else []
+        )
         tech_stack = ", ".join(
-            [repo.get("language", ""), *topics]
+            dict.fromkeys([*languages, *topics])
         ).strip(", ")
+        raw_bullet = repo.get("context_summary") or repo.get("description") or ""
+        clean_bullet = sanitize_repo_context_text(raw_bullet, max_chars=280)
         projects.append({
             "name": repo.get("name", ""),
             "tech_stack": tech_stack,
             "duration": "",
-            "bullets": [repo["description"]] if repo.get("description") else [],
+            "bullets": [clean_bullet] if clean_bullet else [],
             "link": repo.get("url", ""),
         })
     return {**profile, "projects": projects}
@@ -628,21 +639,49 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
     available_slots = max(0, max_projects - existing_projects)
     if state.get("selected_github_repos") is not None:
         chosen = list(state["selected_github_repos"] or [])[:available_slots]
+        chosen, _ = await enrich_selected_github_repos_for_generation(
+            state.get("user_id", ""),
+            chosen,
+        )
         return {
             "github_repos": chosen,
             "github_fetch_status": "completed",
             "github_fetch_error": "",
             "github_fetch_count": len(chosen),
         }
+
     repos, status, error = await _github_repo_agent(
         state["github_username"],
         state["summary"],
     )
+    authorized_repos: list[dict] = []
+    oauth_warning = ""
+    try:
+        authorized_repos, _oauth_status, oauth_warning = await get_selected_authorized_repos_for_jd(
+            state.get("user_id"),
+            summary=state["summary"],
+            limit=max(1, available_slots),
+        )
+    except RuntimeError:
+        # DB may not be initialized in isolated unit tests.
+        authorized_repos = []
+
+    merged: list[dict] = []
+    seen_keys: set[str] = set()
+    for repo in [*authorized_repos, *repos]:
+        key = str(repo.get("url") or repo.get("full_name") or repo.get("name") or "").lower()
+        if not key or key in seen_keys:
+            continue
+        seen_keys.add(key)
+        merged.append(repo)
+
+    effective_status = "completed" if authorized_repos else status
+    effective_error = oauth_warning or error
     return {
-        "github_repos": repos[:available_slots],
-        "github_fetch_status": status,
-        "github_fetch_error": error,
-        "github_fetch_count": len(repos),
+        "github_repos": merged[:available_slots],
+        "github_fetch_status": effective_status,
+        "github_fetch_error": effective_error if effective_status != "completed" else "",
+        "github_fetch_count": len(merged),
     }
 
 
@@ -718,6 +757,23 @@ async def _persist_jd_resume(state: JDPipelineState) -> dict:
 
     db = get_db()
     review = state["review"]
+    persisted_repos = [
+        {
+            "name": repo.get("name", ""),
+            "full_name": repo.get("full_name", ""),
+            "language": repo.get("language", ""),
+            "stars": repo.get("stars", 0),
+            "url": repo.get("url", ""),
+            "private": bool(repo.get("private", False)),
+            **(
+                {"description": repo.get("description", "")}
+                if not repo.get("private") and repo.get("description")
+                else {}
+            ),
+        }
+        for repo in state["github_repos"]
+        if isinstance(repo, dict)
+    ]
     doc = {
         "user_id": state["user_id"],
         "title": f"{state['job_role']} @ {state['company']}",
@@ -738,7 +794,7 @@ async def _persist_jd_resume(state: JDPipelineState) -> dict:
         "ats_score": review.get("ats_score", review.get("score", 0)),
         "agent1_iterations": state["iterations"],
         "pipeline_type": "jd_agentic",
-        "github_repos_used": state["github_repos"],
+        "github_repos_used": persisted_repos,
         "github_fetch_status": state.get("github_fetch_status", "unknown"),
         "review_mode": review.get("mode", "unknown"),
         "summary_used": state["summary"],
@@ -1105,6 +1161,39 @@ async def prepare_jd_hitl_preview(
         summary,
         limit=max_repos,
     )
+
+    oauth_connected = False
+    oauth_status = "not_configured"
+    oauth_login = ""
+    oauth_warning = ""
+    selected_count = 0
+    authorized_repos: list[dict] = []
+    try:
+        oauth_info = await get_github_oauth_status(user_id)
+        oauth_connected = oauth_info.connected
+        oauth_status = oauth_info.status
+        oauth_login = oauth_info.github_login
+        selected_count = len(oauth_info.selected_repos)
+        authorized_repos, auth_status, oauth_warning = await get_selected_authorized_repos_for_jd(
+            user_id,
+            summary=summary,
+            limit=max_repos,
+        )
+        if auth_status in ("revoked", "insufficient_scope", "rate_limited"):
+            oauth_status = auth_status
+    except RuntimeError:
+        pass
+
+    merged_repos: list[dict] = []
+    seen_keys: set[str] = set()
+    for repo in [*authorized_repos, *repos]:
+        key = str(repo.get("url") or repo.get("full_name") or repo.get("name") or "").lower()
+        if not key or key in seen_keys:
+            continue
+        seen_keys.add(key)
+        merged_repos.append(repo)
+
+    effective_status = "completed" if authorized_repos and gh_status != "completed" else gh_status
     return {
         "company": company,
         "job_role": job_role,
@@ -1112,9 +1201,14 @@ async def prepare_jd_hitl_preview(
         "tavily_used": bool(settings.has_tavily),
         "summary": summary,
         "github_username": github_username,
-        "github_fetch_status": gh_status,
+        "github_fetch_status": effective_status,
         "github_fetch_error": gh_error,
-        "github_repos": repos,
+        "github_repos": merged_repos,
+        "github_oauth_connected": oauth_connected,
+        "github_oauth_status": oauth_status,
+        "github_oauth_login": oauth_login,
+        "github_oauth_warning": oauth_warning,
+        "github_selected_repos_count": selected_count,
         "profile_projects": list(profile.get("projects", [])),
         "default_max_projects": 2,
     }

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { profileApi } from '@/api/client'
 import FormEditor from '@/components/editor/FormEditor'
+import GitHubOAuthPanel from '@/components/profile/GitHubOAuthPanel'
 import { useResumeStore, type ProjectEntry } from '@/store/useResumeStore'
 
 interface GitHubRepository {
@@ -194,6 +195,38 @@ export default function Profile() {
     }
   }
 
+  const handleImportAuthorizedRepositories = async (
+    authorizedRepos: Array<{
+      name: string
+      description: string
+      url: string
+      language: string
+      topics: string[]
+      stars: number
+      fork: boolean
+    }>
+  ) => {
+    const existingUrls = new Set(projects.map((project) => project.link).filter(Boolean))
+    const addedProjects = authorizedRepos
+      .filter((repo) => !existingUrls.has(repo.url))
+      .map(toProject)
+    const newProjects = [...projects, ...addedProjects]
+    setSaving(true)
+    try {
+      await saveProfile(newProjects)
+      setField('projects', newProjects)
+      markClean()
+      toast.success(
+        `${addedProjects.length} GitHub project${addedProjects.length === 1 ? '' : 's'} added to your profile.`
+      )
+    } catch (error: unknown) {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast.error(detail || 'Failed to import projects into your profile.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleUploadOldResume = async (file: File) => {
     const ok = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf') || file.name.toLowerCase().endsWith('.txt')
     if (!ok) {
@@ -362,6 +395,11 @@ export default function Profile() {
             LinkedIn profile links are saved to your resume; importing LinkedIn data requires LinkedIn OAuth/API access.
           </p>
         </section>
+
+        <GitHubOAuthPanel
+          onImportRepositories={handleImportAuthorizedRepositories}
+          importing={saving}
+        />
 
         {repositories.length > 0 && (
           <section className="mt-6">

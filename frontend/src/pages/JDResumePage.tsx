@@ -1,10 +1,10 @@
 import { useState, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Search, Building2, Sparkles, ArrowRight,
   CheckCircle2, Loader2, AlertCircle, MinusCircle,
   ChevronDown, X, ExternalLink, Download, RefreshCw,
-  FolderGit2, ArrowLeft, Star
+  FolderGit2, ArrowLeft, Star, Lock
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
@@ -571,14 +571,33 @@ export default function JDResumePage() {
 
               {/* Fetched GitHub Repositories */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
                     Fetched GitHub Repositories {hitlData.github_username ? `(@${hitlData.github_username})` : ''}
                   </p>
-                  {hitlData.github_fetch_status === 'failed' && (
-                    <span className="text-[11px] text-amber-400">{hitlData.github_fetch_error}</span>
-                  )}
+                  <div className="flex items-center gap-3">
+                    {hitlData.github_fetch_status === 'failed' && (
+                      <span className="text-[11px] text-amber-400">{hitlData.github_fetch_error}</span>
+                    )}
+                    <Link
+                      to="/profile"
+                      className="text-[11px] text-violet-300 hover:text-violet-200 underline underline-offset-4"
+                    >
+                      {hitlData.github_oauth_connected
+                        ? 'Manage authorized private repos'
+                        : 'Connect GitHub for private repos'}
+                    </Link>
+                  </div>
                 </div>
+
+                {hitlData.github_oauth_warning && (
+                  <div className="p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-200 flex items-center justify-between gap-2">
+                    <span>{hitlData.github_oauth_warning}</span>
+                    <Link to="/profile" className="text-amber-300 underline whitespace-nowrap">
+                      Reconnect
+                    </Link>
+                  </div>
+                )}
 
                 {hitlData.github_repos.length === 0 ? (
                   <p className="text-xs text-zinc-500 p-3 rounded-lg border border-white/10 bg-white/5">
@@ -613,6 +632,11 @@ export default function JDResumePage() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="text-sm font-semibold text-white">{repo.name}</span>
+                              {repo.private && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300">
+                                  <Lock className="w-2.5 h-2.5" /> Private
+                                </span>
+                              )}
                               {repo.language && (
                                 <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-zinc-400">
                                   {repo.language}
@@ -629,8 +653,10 @@ export default function JDResumePage() {
                                 </span>
                               )}
                             </div>
-                            {repo.description && (
-                              <p className="text-xs text-zinc-500 mt-1">{repo.description}</p>
+                            {(repo.description || repo.context_summary) && (
+                              <p className="text-xs text-zinc-500 mt-1">
+                                {repo.description || repo.context_summary}
+                              </p>
                             )}
                           </div>
                         </label>

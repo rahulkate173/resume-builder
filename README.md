@@ -20,6 +20,7 @@
 - **7-Agent JD-Tailored LangGraph Pipeline (SSE Streaming)** — Researches the target company via Tavily, distills job requirements, pulls relevant GitHub repositories via MCP/GitHub API, drafts ATS-ready LaTeX, and iteratively self-corrects via PDF compilation + `@veriworkly/ats-engine-mcp` until quality thresholds pass.
 - **Dual-LLM Provider Architecture (Gemini + Groq)** — Routes LaTeX generation, JD summarization, bullet rewriting, and executive summaries through **Gemini** (with multi-model retry/fallback), while **Groq** (`qwen/qwen3.8-27b`) powers fast ATS auditing and intelligent PDF-to-profile structuring.
 - **Zero-Token & Hybrid PDF Resume Import** — Extracts reading-order text (including multi-column layouts) and embedded hyperlink annotations with **PyMuPDF / pdfplumber**, then structures fields either deterministically or with **Groq AI** into your saved profile.
+- **GitHub OAuth & Private Repository Context** — Sign in with GitHub (`read:user`, `user:email`) or explicitly authorize private repositories (`repo`) in Profile and JD Resume HITL, with encrypted token storage, ephemeral context extraction, and clean disconnect/revocation. See [docs/GITHUB_OAUTH.md](docs/GITHUB_OAUTH.md).
 - **BYOK Encrypted Secrets & Token Observability** — Per-user Fernet-encrypted Gemini and Groq API keys with model selection, quota/block detection, key rotation, and live token/latency telemetry dashboards.
 - **Deterministic Fallbacks Everywhere** — Every agent and parser degrades gracefully to deterministic heuristics so the application stays functional even offline or without API keys.
 
@@ -262,6 +263,11 @@ GROQ_TIMEOUT_SECONDS=30
 TAVILY_API_KEY=your-tavily-api-key
 GITHUB_TOKEN=your-github-personal-access-token
 
+# GitHub OAuth (optional — sign-in & authorized private repositories)
+GITHUB_CLIENT_ID=your-github-oauth-client-id
+GITHUB_CLIENT_SECRET=your-github-oauth-client-secret
+# GITHUB_OAUTH_REDIRECT_URI=http://localhost:5173/auth/github/callback
+
 # LangSmith Tracing (optional)
 LANGSMITH_TRACING=false
 # LANGSMITH_API_KEY=your-langsmith-api-key
@@ -288,6 +294,20 @@ ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
 | `POST` | `/api/v1/auth/login` | Authenticate → access & refresh JWTs |
 | `POST` | `/api/v1/auth/refresh` | Refresh access token |
 | `GET` | `/api/v1/auth/me` | Get current authenticated user |
+| `GET` | `/api/v1/auth/github/config` | Get GitHub OAuth availability and requested scope metadata |
+| `POST` | `/api/v1/auth/github/start` | Start Sign in with GitHub OAuth flow |
+| `POST` | `/api/v1/auth/github/callback` | Exchange GitHub login callback code for Resume Builder JWTs |
+
+### GitHub OAuth Private Repos (`/api/v1/github/oauth`)
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/v1/github/oauth/status` | Get masked GitHub OAuth status, scopes, and selected repos |
+| `POST` | `/api/v1/github/oauth/start` | Start user-bound GitHub repository OAuth authorization |
+| `POST` | `/api/v1/github/oauth/callback` | Validate state and store encrypted OAuth token |
+| `GET` | `/api/v1/github/oauth/repos` | List authorized repositories (`visibility=all|private|public`) |
+| `PUT` | `/api/v1/github/oauth/selected-repos` | Save explicitly selected repositories for resume context |
+| `POST` | `/api/v1/github/oauth/repos/context` | Fetch ephemeral sanitized repo context (not retained in DB) |
+| `DELETE` | `/api/v1/github/oauth/connection` | Disconnect GitHub, wipe token/selections, attempt remote revocation |
 
 ### Profiles (`/api/v1/profiles`)
 | Method | Endpoint | Description |

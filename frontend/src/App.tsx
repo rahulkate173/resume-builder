@@ -12,6 +12,7 @@ import JDResumePage from '@/pages/JDResumePage'
 import UploadResumePage from '@/pages/UploadResumePage'
 import Profile from '@/pages/Profile'
 import Secrets from '@/pages/Secrets'
+import GitHubCallbackPage from '@/pages/GitHubCallbackPage'
 import Navbar from '@/components/Navbar'
 
 export type BackendStatus = 'checking' | 'online' | 'offline'
@@ -86,6 +87,7 @@ function AppRoutes() {
         <Route path="/" element={<Landing backendStatus={backendStatus} />} />
         <Route path="/login"    element={<PublicRoute><Login backendStatus={backendStatus} /></PublicRoute>} />
         <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
+        <Route path="/auth/github/callback" element={<GitHubCallbackPage />} />
 
         {/* Protected */}
         <Route path="/dashboard"       element={<PrivateRoute><><Navbar /><Dashboard /></></PrivateRoute>} />

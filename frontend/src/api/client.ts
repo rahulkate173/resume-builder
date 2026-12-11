@@ -49,12 +49,147 @@ api.interceptors.response.use(
 )
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
+export interface GitHubOAuthConfig {
+  enabled: boolean
+  login_scopes: string[]
+  repo_scopes: string[]
+  login_explanation: string
+  repo_explanation: string
+}
+
+export interface GitHubOAuthStartResponse {
+  authorize_url: string
+  state: string
+  intent: 'login' | 'connect_repos'
+  requested_scopes: string[]
+  scope_explanation: string
+}
+
+export interface GitHubOAuthCallbackPayload {
+  code?: string
+  state: string
+  error?: string
+  error_description?: string
+}
+
+export interface SelectedGitHubRepo {
+  full_name: string
+  name: string
+  private: boolean
+  url: string
+  description?: string
+  language?: string
+  topics?: string[]
+  stars?: number
+}
+
+export interface GitHubOAuthStatus {
+  oauth_configured: boolean
+  connected: boolean
+  status: 'not_configured' | 'active' | 'revoked' | 'insufficient_scope'
+  status_reason: string | null
+  github_login: string
+  avatar_url: string
+  masked_token: string
+  token_fingerprint: string
+  granted_scopes: string[]
+  has_private_repo_access: boolean
+  selected_repos: SelectedGitHubRepo[]
+  connected_at: string | null
+  updated_at: string | null
+  revocation_url: string
+  retention_policy: string
+}
+
+export interface GitHubAuthorizedRepo {
+  id: number
+  name: string
+  full_name: string
+  description: string
+  url: string
+  language: string
+  topics: string[]
+  stars: number
+  fork: boolean
+  private: boolean
+  updated_at?: string | null
+  default_branch?: string
+  selected: boolean
+}
+
+export interface GitHubAuthorizedReposResponse {
+  repositories: GitHubAuthorizedRepo[]
+  github_login: string
+  granted_scopes: string[]
+  has_private_repo_access: boolean
+  missing_permissions: boolean
+  warning: string
+}
+
+export interface GitHubRepoContextResponse {
+  full_name: string
+  name: string
+  private: boolean
+  url: string
+  description: string
+  language: string
+  languages: string[]
+  topics: string[]
+  stars: number
+  context_summary: string
+  retained_in_db: boolean
+}
+
+export function extractApiErrorMessage(err: unknown, fallback: string): string {
+  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (detail && typeof detail === 'object' && 'message' in detail) {
+    const msg = (detail as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim()) return msg
+  }
+  if (err instanceof Error && err.message.trim()) return err.message
+  return fallback
+}
+
 export const authApi = {
   register: (username: string, email: string, password: string) =>
     api.post('/auth/register', { username, email, password }),
   login: (username: string, password: string) =>
     api.post('/auth/login', { username, password }),
   me: () => api.get('/auth/me'),
+  githubConfig: () => api.get<GitHubOAuthConfig>('/auth/github/config'),
+  githubStart: (redirectUri?: string, nextPath?: string) =>
+    api.post<GitHubOAuthStartResponse>('/auth/github/start', {
+      redirect_uri: redirectUri,
+      next_path: nextPath,
+    }),
+  githubCallback: (payload: GitHubOAuthCallbackPayload) =>
+    api.post('/auth/github/callback', payload),
+}
+
+// ── GitHub OAuth (Private Repository Authorization) ───────────────────────────
+export const githubOAuthApi = {
+  status: () => api.get<GitHubOAuthStatus>('/github/oauth/status'),
+  start: (redirectUri?: string, nextPath?: string) =>
+    api.post<GitHubOAuthStartResponse>('/github/oauth/start', {
+      redirect_uri: redirectUri,
+      next_path: nextPath,
+    }),
+  callback: (payload: GitHubOAuthCallbackPayload) =>
+    api.post<GitHubOAuthStatus>('/github/oauth/callback', payload),
+  repos: (visibility: 'all' | 'public' | 'private' = 'all') =>
+    api.get<GitHubAuthorizedReposResponse>(`/github/oauth/repos?visibility=${visibility}`),
+  selectRepos: (repositories: SelectedGitHubRepo[]) =>
+    api.put<GitHubOAuthStatus>('/github/oauth/selected-repos', { repositories }),
+  previewContext: (fullName: string) =>
+    api.post<GitHubRepoContextResponse>('/github/oauth/repos/context', { full_name: fullName }),
+  disconnect: () =>
+    api.delete<{
+      disconnected: boolean
+      github_revoked_remotely: boolean
+      message: string
+      revocation_url: string
+    }>('/github/oauth/connection'),
 }
 
 // ── Profile ───────────────────────────────────────────────────────────────────
@@ -240,11 +375,16 @@ export const secretsApi = {
 // ── JD Resume (Agentic pipeline) ──────────────────────────────────────────────
 export interface JDGitHubRepoCandidate {
   name: string
+  full_name?: string
   description: string
+  context_summary?: string
   language: string
+  languages?: string[]
   topics: string[]
   stars: number
   url: string
+  private?: boolean
+  authorized?: boolean
   relevance_score?: number
 }
 
@@ -266,6 +406,11 @@ export interface JDPrepareResponse {
   github_fetch_status: string
   github_fetch_error: string
   github_repos: JDGitHubRepoCandidate[]
+  github_oauth_connected?: boolean
+  github_oauth_status?: string
+  github_oauth_login?: string
+  github_oauth_warning?: string
+  github_selected_repos_count?: number
   profile_projects: JDProfileProjectCandidate[]
   default_max_projects: number
 }

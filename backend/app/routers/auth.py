@@ -74,7 +74,8 @@ async def register(body: RegisterRequest):
 async def login(body: LoginRequest):
     db = get_db()
     user = await db.users.find_one({"username": body.username.lower()})
-    if not user or not verify_password(body.password, user["password_hash"]):
+    password_hash = user.get("password_hash") if user else None
+    if not user or not password_hash or not verify_password(body.password, password_hash):
         raise HTTPException(status_code=401, detail="Invalid username or password.")
 
     user_id = str(user["_id"])
@@ -122,4 +123,6 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         username=user["username"],
         email=user["email"],
         created_at=user["created_at"],
+        auth_provider=user.get("auth_provider", "local"),
+        github_login=user.get("github_login"),
     )
