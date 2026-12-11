@@ -224,6 +224,7 @@ async def db_setup():
     await database.agent_runs.drop()
     await database.user_secrets.drop()
     await database.gemini_usage_events.drop()
+    await database.github_oauth_states.drop()
     if not using_memory:
         await shutdown()
 

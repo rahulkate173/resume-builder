@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { FileText, Eye, EyeOff, Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { authApi } from '@/api/client'
+import GitHubSignInButton from '@/components/auth/GitHubSignInButton'
 import { useAuthStore } from '@/store/useAuthStore'
 
 type BackendStatus = 'checking' | 'online' | 'offline'
@@ -116,6 +117,17 @@ export default function Login({ backendStatus }: { backendStatus: BackendStatus 
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
             {loading ? 'Signing in…' : 'Sign In'}
           </button>
+
+          <div className="relative py-1">
+            <div className="absolute inset-0 flex items-center">
+              <span className="w-full border-t border-white/10" />
+            </div>
+            <div className="relative flex justify-center text-[10px] uppercase tracking-wider">
+              <span className="bg-[#121215] px-2 text-zinc-500">or</span>
+            </div>
+          </div>
+
+          <GitHubSignInButton />
         </form>
 
         <p className="text-center text-sm text-zinc-500 mt-4">

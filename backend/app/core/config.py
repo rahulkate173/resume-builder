@@ -92,9 +92,15 @@ class Settings(BaseSettings):
     # ── Tavily (Web Search Agent) ─────────────────────────────────────────
     tavily_api_key: Optional[str] = None
 
-    # ── GitHub (Repo Fetch Agent) ─────────────────────────────────────────
+    # ── GitHub (Repo Fetch Agent & OAuth) ────────────────────────────────
     github_token: Optional[str] = None
     github_personal_access_token: Optional[str] = None
+    github_client_id: Optional[str] = None
+    github_client_secret: Optional[str] = None
+    github_oauth_redirect_uri: Optional[str] = None
+    github_oauth_login_scope: str = "read:user user:email"
+    github_oauth_repo_scope: str = "repo"
+    github_oauth_state_ttl_seconds: int = 600
 
     # ── Groq (small PDF parsing agent) ────────────────────────────────────
     # Get a key at: https://console.groq.com
@@ -225,6 +231,13 @@ class Settings(BaseSettings):
     @property
     def github_access_token(self) -> Optional[str]:
         return self.github_token or self.github_personal_access_token
+
+    @property
+    def has_github_oauth(self) -> bool:
+        return bool(
+            (self.github_client_id or "").strip()
+            and (self.github_client_secret or "").strip()
+        )
 
     @property
     def ai_available(self) -> bool:
