@@ -310,23 +310,23 @@ export default function Secrets() {
           <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
         </Link>
 
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="mb-6 pb-5 border-b border-[var(--gf-line)] flex flex-wrap items-end justify-between gap-4">
           <div>
-            <span className="dashboard-kicker">MODEL CREDENTIALS</span>
-            <h1 className="text-2xl font-bold text-white mt-1">Secrets</h1>
-            <p className="text-sm text-zinc-500 mt-1">
+            <span className="dashboard-kicker text-[var(--gf-accent)]">MODEL CREDENTIALS · BYOK</span>
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--gf-brand)] mt-1">Secrets</h1>
+            <p className="text-sm text-[var(--gf-text)] mt-1">
               Add your personal Gemini / Groq API keys to power the AI agents. When a free-tier key
               runs out or gets blocked, edit it with a new key and start again.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
             {secret?.model && (
-              <span className="badge bg-white/5 text-zinc-300 border border-[#27272A] px-3 py-1">
+              <span className="badge bg-[var(--gf-surface)] text-[var(--gf-ink)] border border-[var(--gf-line)] px-3 py-1 font-mono text-[11px]">
                 Gemini: {secret.model}
               </span>
             )}
             {groqSecret?.model && (
-              <span className="badge bg-white/5 text-zinc-300 border border-[#27272A] px-3 py-1">
+              <span className="badge bg-[var(--gf-surface)] text-[var(--gf-ink)] border border-[var(--gf-line)] px-3 py-1 font-mono text-[11px]">
                 Groq: {groqSecret.model}
               </span>
             )}

@@ -277,9 +277,12 @@ export default function Profile() {
           <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
         </Link>
 
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="mb-6 pb-5 border-b border-[var(--gf-line)] flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-white">Resume profile</h1>
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--gf-accent)]">
+              CANDIDATE WORKSPACE · PROFILE &amp; GITHUB
+            </span>
+            <h1 className="text-2xl font-bold text-[var(--gf-brand)] mt-1">Resume profile</h1>
             <p className="text-sm text-zinc-500 mt-1">
               Add your details manually or upload an old resume to auto-fill and save your profile. Missing fields stay blank so you can fill them in.
             </p>

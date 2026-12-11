@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Plus, Trash2, Copy, FileText, Loader2, Target, Cpu, Sparkles, BrainCircuit, ArrowRight, Upload } from 'lucide-react'
+import { Plus, Trash2, Copy, FileText, Loader2, Target, Cpu, Sparkles, BrainCircuit, ArrowRight, Upload, Github } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { resumeApi } from '@/api/client'
 import { useAuthStore } from '@/store/useAuthStore'
@@ -123,10 +123,24 @@ export default function Dashboard() {
             <span className="dashboard-feature-copy">
               <span className="dashboard-feature-heading">
                 <strong>Import Existing Resume</strong>
-                <span className="dashboard-feature-tag">NEW</span>
+                <span className="dashboard-feature-tag">PDF</span>
               </span>
               <span className="dashboard-feature-description">
                 Upload a PDF — extracts and maps your profile directly without AI.
+              </span>
+            </span>
+            <ArrowRight className="dashboard-feature-arrow" aria-hidden="true" />
+          </Link>
+
+          <Link to="/profile" className="dashboard-feature-card">
+            <span className="dashboard-feature-icon"><Github aria-hidden="true" /></span>
+            <span className="dashboard-feature-copy">
+              <span className="dashboard-feature-heading">
+                <strong>Profile &amp; GitHub Sync</strong>
+                <span className="dashboard-feature-tag">OAUTH</span>
+              </span>
+              <span className="dashboard-feature-description">
+                Authorize private &amp; public repositories for semantic project ranking.
               </span>
             </span>
             <ArrowRight className="dashboard-feature-arrow" aria-hidden="true" />
