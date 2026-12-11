@@ -6,15 +6,18 @@ Profile CRUD + PDF resume upload/parse endpoints.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.profile import ProfileUpdateRequest, UserProfile
+from app.services.github_oauth_service import GitHubOAuthError
+from app.services.github_sync_service import sync_user_github_repositories
 from app.services.resume_parser_service import (
     extract_pdf_text_and_links,
     parse_resume_text_to_profile,
@@ -29,6 +32,11 @@ _GITHUB_USERNAME_PATTERN = r"^(?:[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9-]{0,37}[A-Za-
 
 class GitHubReposRequest(BaseModel):
     github_username: str = Field(..., min_length=1, max_length=39, pattern=_GITHUB_USERNAME_PATTERN)
+
+
+class GitHubSyncRequest(BaseModel):
+    include_private: bool = True
+    include_forks: bool = False
 
 
 @router.get("/me")
@@ -92,6 +100,29 @@ async def get_github_repositories(
             if isinstance(repo, dict)
         ]
     }
+
+
+@router.post("/github/sync")
+async def sync_github_repositories(
+    body: Optional[GitHubSyncRequest] = Body(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Sync all user-owned GitHub repositories (with noise gate, pushed_at delta check,
+    Groq technical brief distillation, MongoDB profile cache, and Supermemory upsert).
+    """
+    req = body or GitHubSyncRequest()
+    try:
+        return await sync_user_github_repositories(
+            current_user["sub"],
+            include_private=req.include_private,
+            include_forks=req.include_forks,
+        )
+    except GitHubOAuthError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
 
 
 @router.put("/me")

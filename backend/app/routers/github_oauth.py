@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 
 from app.core.config import get_settings
 from app.core.security import get_current_user
@@ -36,6 +36,7 @@ from app.services.github_oauth_service import (
     start_github_oauth,
     update_selected_repositories,
 )
+from app.services.github_sync_service import run_background_github_sync
 
 auth_github_router = APIRouter(prefix="/api/v1/auth/github", tags=["auth"])
 github_oauth_router = APIRouter(prefix="/api/v1/github/oauth", tags=["github-oauth"])
@@ -93,6 +94,12 @@ async def complete_github_login(body: GitHubOAuthCallbackRequest):
         raise _to_http_exception(exc) from exc
 
 
+@auth_github_router.delete("", response_model=GitHubDisconnectResponse)
+async def disconnect_github_via_auth(current_user: dict = Depends(get_current_user)):
+    """Disconnect GitHub, delete encrypted token & profile sync cache, and wipe Supermemory repo memories."""
+    return await disconnect_github_oauth(current_user["sub"])
+
+
 # ── Profile / Private Repository GitHub OAuth ────────────────────────────────
 
 @github_oauth_router.get("/status", response_model=GitHubOAuthStatusResponse)
@@ -122,11 +129,15 @@ async def start_github_repo_connect(
 @github_oauth_router.post("/callback", response_model=GitHubOAuthStatusResponse)
 async def complete_github_repo_connect(
     body: GitHubOAuthCallbackRequest,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ):
-    """Validate user-bound OAuth state, store encrypted GitHub token, and return status."""
+    """Validate user-bound OAuth state, store encrypted GitHub token, and schedule all-repo sync."""
     try:
-        return await complete_github_connect_callback(current_user["sub"], body)
+        status_resp = await complete_github_connect_callback(current_user["sub"], body)
+        if status_resp.connected:
+            background_tasks.add_task(run_background_github_sync, current_user["sub"])
+        return status_resp
     except GitHubOAuthError as exc:
         raise _to_http_exception(exc) from exc
 

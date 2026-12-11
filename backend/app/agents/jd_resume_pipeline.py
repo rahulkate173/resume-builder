@@ -21,7 +21,7 @@ from __future__ import annotations
 from langchain_tavily import TavilySearch
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from textwrap import dedent
 from typing import Any, AsyncGenerator, Optional, TypedDict
 
@@ -50,7 +50,9 @@ from app.services.secrets_service import (
     is_transient_gemini_error,
     use_agent_name,
     use_user_gemini_context,
+    use_user_supermemory_context,
 )
+from app.services.supermemory_service import search_relevant_repos
 
 settings = get_settings()
 _REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
@@ -555,6 +557,7 @@ class JDPipelineState(TypedDict, total=False):
     github_fetch_status: str
     github_fetch_error: str
     github_fetch_count: int
+    github_fetch_source: str
     latex_source: str
     feedback: str
     review: dict
@@ -608,6 +611,115 @@ async def _summarize_job(state: JDPipelineState) -> dict:
     }
 
 
+def _extract_github_username(profile: dict) -> str:
+    github_value = profile.get("github_username") or profile.get("github") or ""
+    github_username = str(github_value).strip().rstrip("/")
+    if "github.com/" in github_username:
+        github_username = github_username.split("github.com/", 1)[1].split("/", 1)[0]
+    return github_username.removeprefix("@")
+
+
+def _parse_iso_datetime(raw: Any) -> Optional[datetime]:
+    if not raw or not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def rerank_repo_candidates(
+    candidates: list[dict[str, Any]],
+    jd_summary: str,
+    *,
+    top_k: int = 4,
+    now: Optional[datetime] = None,
+) -> list[dict[str, Any]]:
+    """
+    Re-rank up to 8 GitHub project candidates down to the Top-4 using a composite score:
+      - Supermemory semantic similarity (0.45)
+      - Exact JD skill / stack overlap (0.30)
+      - Recency from `pushed_at` (0.15)
+      - README presence & star signals (0.10)
+    """
+    if not candidates:
+        return []
+
+    ref_now = now or datetime.now(timezone.utc)
+    jd_tokens = {
+        tok
+        for tok in re.findall(r"[a-z0-9][a-z0-9.+#/-]{1,24}", (jd_summary or "").lower())
+        if tok not in {"skills", "focus", "product", "and", "the", "with", "for", "from", "into"}
+    }
+
+    scored: list[tuple[float, float, int, dict[str, Any]]] = []
+    for repo in candidates:
+        if not isinstance(repo, dict):
+            continue
+
+        semantic_score = max(0.0, min(1.0, float(repo.get("supermemory_score") or 0.0)))
+
+        repo_text = " ".join(
+            [
+                str(repo.get("name") or ""),
+                str(repo.get("primary_language") or repo.get("language") or ""),
+                " ".join(str(x) for x in (repo.get("languages") or [])),
+                " ".join(str(x) for x in (repo.get("skills") or [])),
+                " ".join(str(x) for x in (repo.get("topics") or [])),
+                str(repo.get("summary") or repo.get("context_summary") or repo.get("description") or ""),
+            ]
+        ).lower()
+        repo_tokens = set(re.findall(r"[a-z0-9][a-z0-9.+#/-]{1,24}", repo_text))
+        if jd_tokens:
+            matches = len(jd_tokens & repo_tokens)
+            overlap_score = min(1.0, matches / max(1, min(len(jd_tokens), 8)))
+        else:
+            overlap_score = 0.0
+
+        pushed_dt = _parse_iso_datetime(repo.get("pushed_at"))
+        if pushed_dt is None:
+            recency_score = 0.15
+        else:
+            age_days = max(0.0, (ref_now - pushed_dt).total_seconds() / 86400.0)
+            if age_days <= 30:
+                recency_score = 1.0
+            elif age_days <= 90:
+                recency_score = 0.8
+            elif age_days <= 180:
+                recency_score = 0.6
+            elif age_days <= 365:
+                recency_score = 0.4
+            else:
+                recency_score = 0.2
+
+        has_readme = bool(repo.get("has_readme", bool(repo.get("context_summary"))))
+        stars = int(repo.get("stars", repo.get("stargazers_count", 0)) or 0)
+        signal_score = (0.6 if has_readme else 0.0) + 0.4 * min(1.0, stars / 25.0)
+
+        composite = round(
+            0.45 * semantic_score
+            + 0.30 * overlap_score
+            + 0.15 * recency_score
+            + 0.10 * signal_score,
+            4,
+        )
+        enriched = {
+            **repo,
+            "composite_score": composite,
+            "relevance_score": int(round(composite * 100)) if repo.get("relevance_score") is None else repo["relevance_score"],
+        }
+        scored.append((composite, semantic_score, stars, enriched))
+
+    scored.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return [item[3] for item in scored[:max(1, top_k)]]
+
+
 async def _extract_profile(state: JDPipelineState) -> dict:
     profile = state["profile"]
     max_projects = max(0, int(state.get("max_projects", 2)))
@@ -616,11 +728,7 @@ async def _extract_profile(state: JDPipelineState) -> dict:
             **profile,
             "projects": list(state["selected_profile_projects"] or [])[:max_projects],
         }
-    github_value = profile.get("github_username") or profile.get("github") or ""
-    github_username = str(github_value).strip().rstrip("/")
-    if "github.com/" in github_username:
-        github_username = github_username.split("github.com/", 1)[1].split("/", 1)[0]
-    github_username = github_username.removeprefix("@")
+    github_username = _extract_github_username(profile)
     essential = _extract_essential_profile(profile, state.get("summary", ""))
     if state.get("selected_profile_projects") is not None:
         essential["projects"] = [
@@ -633,10 +741,31 @@ async def _extract_profile(state: JDPipelineState) -> dict:
     }
 
 
+async def _load_cached_synced_repos(user_id: Optional[str]) -> list[dict[str, Any]]:
+    if not user_id:
+        return []
+    try:
+        from app.core.database import get_db
+
+        db = get_db()
+        profile_doc = await db.profiles.find_one({"user_id": user_id})
+        raw = (profile_doc or {}).get("github_synced_repos") or []
+        return [r for r in raw if isinstance(r, dict) and r.get("name")]
+    except RuntimeError:
+        return []
+
+
 async def _find_relevant_repositories(state: JDPipelineState) -> dict:
     max_projects = max(0, int(state.get("max_projects", 2)))
-    existing_projects = len(state["essential_profile"].get("projects", []))
+    profile = state.get("profile") or {}
+    profile_projects = (
+        state["selected_profile_projects"]
+        if state.get("selected_profile_projects") is not None
+        else profile.get("projects", [])
+    )
+    existing_projects = len(list(profile_projects or [])[:max_projects])
     available_slots = max(0, max_projects - existing_projects)
+
     if state.get("selected_github_repos") is not None:
         chosen = list(state["selected_github_repos"] or [])[:available_slots]
         chosen, _ = await enrich_selected_github_repos_for_generation(
@@ -648,22 +777,56 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
             "github_fetch_status": "completed",
             "github_fetch_error": "",
             "github_fetch_count": len(chosen),
+            "github_fetch_source": "hitl_selected",
         }
 
+    user_id = state.get("user_id")
+    summary = state.get("summary", "")
+    github_username = state.get("github_username") or _extract_github_username(profile)
+
+    # 1) Supermemory semantic retrieval (Top-8 -> Top-4 re-rank)
+    sm_candidates: list[dict[str, Any]] = []
+    if user_id:
+        async with use_user_supermemory_context(user_id):
+            sm_candidates = await search_relevant_repos(user_id, summary, limit=8)
+
+    if sm_candidates:
+        top_4 = rerank_repo_candidates(sm_candidates[:8], summary, top_k=4)
+        return {
+            "github_repos": top_4,
+            "github_fetch_status": "completed",
+            "github_fetch_error": "",
+            "github_fetch_count": len(sm_candidates),
+            "github_fetch_source": "supermemory",
+        }
+
+    # 2) Fallback: MongoDB cached synced briefs
+    cached_briefs = await _load_cached_synced_repos(user_id)
+    if cached_briefs:
+        top_4 = rerank_repo_candidates(cached_briefs[:8], summary, top_k=4)
+        return {
+            "github_repos": top_4,
+            "github_fetch_status": "completed",
+            "github_fetch_error": "",
+            "github_fetch_count": len(cached_briefs),
+            "github_fetch_source": "mongodb_cache",
+        }
+
+    # 3) Fallback: Direct GitHub API search + selected authorized repos
     repos, status, error = await _github_repo_agent(
-        state["github_username"],
-        state["summary"],
+        github_username,
+        summary,
+        limit=8,
     )
     authorized_repos: list[dict] = []
     oauth_warning = ""
     try:
         authorized_repos, _oauth_status, oauth_warning = await get_selected_authorized_repos_for_jd(
-            state.get("user_id"),
-            summary=state["summary"],
-            limit=max(1, available_slots),
+            user_id,
+            summary=summary,
+            limit=8,
         )
     except RuntimeError:
-        # DB may not be initialized in isolated unit tests.
         authorized_repos = []
 
     merged: list[dict] = []
@@ -675,13 +838,22 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
         seen_keys.add(key)
         merged.append(repo)
 
-    effective_status = "completed" if authorized_repos else status
-    effective_error = oauth_warning or error
+    if merged:
+        top_4 = rerank_repo_candidates(merged[:8], summary, top_k=4)
+        return {
+            "github_repos": top_4,
+            "github_fetch_status": "completed",
+            "github_fetch_error": "",
+            "github_fetch_count": len(merged),
+            "github_fetch_source": "github_api",
+        }
+
     return {
-        "github_repos": merged[:available_slots],
-        "github_fetch_status": effective_status,
-        "github_fetch_error": effective_error if effective_status != "completed" else "",
-        "github_fetch_count": len(merged),
+        "github_repos": [],
+        "github_fetch_status": status,
+        "github_fetch_error": oauth_warning or error,
+        "github_fetch_count": 0,
+        "github_fetch_source": "none",
     }
 
 
@@ -820,7 +992,8 @@ def _build_jd_pipeline_graph():
     workflow.add_edge("select_template", "web_search")
     workflow.add_edge("web_search", "summary")
     workflow.add_edge("summary", "profile")
-    workflow.add_edge("profile", "github")
+    workflow.add_edge("summary", "github")
+    workflow.add_edge("profile", "generate")
     workflow.add_edge("github", "generate")
     workflow.add_edge("generate", "review")
     workflow.add_conditional_edges(
@@ -1375,6 +1548,12 @@ async def run_jd_pipeline_stream(
                         20,
                         status="completed" if gemini_active else "skipped",
                     ).to_dict()
+                    yield JDPipelineStep(
+                        "github",
+                        "🔍 Searching synced GitHub memories via Supermemory and ranking top projects...",
+                        35,
+                        status="running",
+                    ).to_dict()
                 elif node == "profile":
                     yield JDPipelineStep(
                         "profile",
@@ -1386,6 +1565,7 @@ async def run_jd_pipeline_stream(
                     repos = values["github_repos"]
                     fetch_status = values["github_fetch_status"]
                     fetched_count = values["github_fetch_count"]
+                    fetch_source = values.get("github_fetch_source", "github_api")
                     if fetch_status == "skipped":
                         github_message = values["github_fetch_error"]
                         github_status = "skipped"
@@ -1393,12 +1573,22 @@ async def run_jd_pipeline_stream(
                         github_message = f"{values['github_fetch_error']} Continuing with saved profile."
                         github_status = "failed"
                     elif fetched_count == 0:
-                        github_message = "GitHub fetch succeeded; no public repositories were found."
+                        github_message = "GitHub fetch succeeded; no repositories were found."
                         github_status = "completed"
                     elif not repos:
                         github_message = (
                             f"Fetched {fetched_count} repositories; the profile already has "
                             "the available project slots."
+                        )
+                        github_status = "completed"
+                    elif fetch_source == "supermemory":
+                        github_message = (
+                            f"Retrieved {fetched_count} Supermemory repo memories and ranked top {len(repos)} projects."
+                        )
+                        github_status = "completed"
+                    elif fetch_source == "mongodb_cache":
+                        github_message = (
+                            f"Ranked top {len(repos)} projects from {fetched_count} synced MongoDB repo briefs."
                         )
                         github_status = "completed"
                     else:
@@ -1413,6 +1603,7 @@ async def run_jd_pipeline_stream(
                         45,
                         {
                             "status": fetch_status,
+                            "source": fetch_source,
                             "fetched": fetched_count,
                             "included": len(repos),
                             "repos": [repo["name"] for repo in repos],

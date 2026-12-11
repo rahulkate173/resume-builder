@@ -166,6 +166,78 @@ class GroqSecretStatusResponse(BaseModel):
     updated_at: Optional[datetime] = None
 
 
+# ── Supermemory secrets ───────────────────────────────────────────────────────
+
+
+class SupermemorySecretUpsertRequest(BaseModel):
+    api_key: str = Field(..., min_length=10, max_length=512)
+    label: str = Field(default="Primary Supermemory Key", min_length=1, max_length=60)
+
+    @field_validator("api_key")
+    @classmethod
+    def strip_api_key(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("Supermemory API key must be at least 10 characters.")
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Supermemory API key must not contain whitespace.")
+        return cleaned
+
+    @field_validator("label")
+    @classmethod
+    def strip_label(cls, value: str) -> str:
+        cleaned = value.strip()
+        return cleaned or "Primary Supermemory Key"
+
+
+class SupermemorySecretPatchRequest(BaseModel):
+    api_key: Optional[str] = Field(default=None, min_length=10, max_length=512)
+    label: Optional[str] = Field(default=None, min_length=1, max_length=60)
+
+    @field_validator("api_key")
+    @classmethod
+    def strip_optional_api_key(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) < 10:
+            raise ValueError("Supermemory API key must be at least 10 characters.")
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Supermemory API key must not contain whitespace.")
+        return cleaned
+
+    @field_validator("label")
+    @classmethod
+    def strip_optional_label(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or "Primary Supermemory Key"
+
+
+class SupermemorySecretStatusResponse(BaseModel):
+    has_key: bool = False
+    masked_key: str = ""
+    key_fingerprint: str = ""
+    label: str = ""
+    status: SecretStatus = "not_configured"
+    server_fallback_available: bool = False
+    updated_at: Optional[datetime] = None
+
+
+class GitHubOAuthSecretStatusResponse(BaseModel):
+    connected: bool = False
+    status: Literal["not_configured", "active", "revoked", "insufficient_scope"] = "not_configured"
+    status_reason: Optional[str] = None
+    github_login: str = ""
+    masked_token: str = ""
+    token_fingerprint: str = ""
+    granted_scopes: list[str] = Field(default_factory=list)
+    has_private_repo_access: bool = False
+    server_fallback_available: bool = False
+    updated_at: Optional[datetime] = None
+
+
 class ObservabilityTimelinePoint(BaseModel):
     timestamp: datetime
     label: str

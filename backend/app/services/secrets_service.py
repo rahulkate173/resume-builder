@@ -31,6 +31,9 @@ from app.models.secret import (
     ObservabilityResponse,
     ObservabilitySummary,
     ObservabilityTimelinePoint,
+    SupermemorySecretPatchRequest,
+    SupermemorySecretStatusResponse,
+    SupermemorySecretUpsertRequest,
 )
 
 DEFAULT_FREE_TIER_TOKEN_LIMIT = 250_000
@@ -253,6 +256,218 @@ async def use_user_groq_context(user_id: Optional[str]):
         yield ctx
     finally:
         _active_groq_context.reset(token)
+
+
+# ── Supermemory execution context ───────────────────────────────────────────
+
+
+@dataclass
+class SupermemoryExecutionContext:
+    user_id: Optional[str] = None
+    api_key: Optional[str] = None
+    key_fingerprint: str = ""
+    masked_key: str = ""
+    key_label: str = ""
+    source: Literal["user_secret", "server_env", "none"] = "none"
+
+
+_active_supermemory_context: ContextVar[Optional[SupermemoryExecutionContext]] = ContextVar(
+    "active_supermemory_context", default=None
+)
+
+
+def get_active_supermemory_context() -> Optional[SupermemoryExecutionContext]:
+    """Return the active Supermemory execution context (if any)."""
+    return _active_supermemory_context.get()
+
+
+def has_effective_supermemory(settings_obj: Any = None) -> bool:
+    """Return True if a per-user secret key OR configured server Supermemory key is active."""
+    ctx = _active_supermemory_context.get()
+    if ctx is not None:
+        if ctx.source == "user_secret":
+            return bool(ctx.api_key)
+        if ctx.source == "server_env":
+            if settings_obj is not None and hasattr(settings_obj, "has_supermemory"):
+                return bool(settings_obj.has_supermemory)
+            return bool(ctx.api_key)
+        if settings_obj is not None and hasattr(settings_obj, "has_supermemory"):
+            return bool(settings_obj.has_supermemory)
+        return False
+
+    effective_settings = settings_obj or get_settings()
+    return bool(getattr(effective_settings, "has_supermemory", False))
+
+
+def get_effective_supermemory_api_key(settings_obj: Any = None) -> Optional[str]:
+    """Return the active Supermemory API key (user secret takes precedence over server env)."""
+    ctx = _active_supermemory_context.get()
+    if ctx is not None and ctx.api_key:
+        return ctx.api_key
+    effective_settings = settings_obj or get_settings()
+    raw = getattr(effective_settings, "supermemory_api_key", None)
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
+async def resolve_user_supermemory_context(
+    user_id: Optional[str],
+) -> SupermemoryExecutionContext:
+    """Resolve the active Supermemory API key for a user from DB, falling back to server env."""
+    settings = get_settings()
+    if user_id:
+        try:
+            db = get_db()
+            doc = await db.user_secrets.find_one({"user_id": user_id})
+            if doc and doc.get("supermemory_encrypted_key"):
+                try:
+                    raw_key = decrypt_secret(doc["supermemory_encrypted_key"])
+                except ValueError:
+                    raw_key = ""
+                if raw_key:
+                    return SupermemoryExecutionContext(
+                        user_id=user_id,
+                        api_key=raw_key,
+                        key_fingerprint=doc.get("supermemory_key_fingerprint")
+                        or fingerprint_api_key(raw_key),
+                        masked_key=doc.get("supermemory_masked_key")
+                        or mask_api_key(raw_key),
+                        key_label=doc.get("supermemory_label")
+                        or "Primary Supermemory Key",
+                        source="user_secret",
+                    )
+        except RuntimeError:
+            pass
+
+    if settings.has_supermemory and settings.supermemory_api_key:
+        raw_env = settings.supermemory_api_key.strip()
+        return SupermemoryExecutionContext(
+            user_id=user_id,
+            api_key=raw_env,
+            key_fingerprint="server-env",
+            masked_key=mask_api_key(raw_env),
+            key_label="Server Default Key",
+            source="server_env",
+        )
+
+    return SupermemoryExecutionContext(user_id=user_id, source="none")
+
+
+@asynccontextmanager
+async def use_user_supermemory_context(user_id: Optional[str]):
+    """Bind a user's resolved Supermemory API key to the current async execution context."""
+    ctx = await resolve_user_supermemory_context(user_id)
+    token = _active_supermemory_context.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _active_supermemory_context.reset(token)
+
+
+# ── GitHub OAuth execution context ──────────────────────────────────────────
+
+
+@dataclass
+class GitHubExecutionContext:
+    user_id: Optional[str] = None
+    access_token: Optional[str] = None
+    github_login: str = ""
+    token_fingerprint: str = ""
+    masked_token: str = ""
+    scopes: tuple[str, ...] = ()
+    source: Literal["user_oauth", "server_env", "none"] = "none"
+    is_revoked: bool = False
+
+
+_active_github_context: ContextVar[Optional[GitHubExecutionContext]] = ContextVar(
+    "active_github_context", default=None
+)
+
+
+def get_active_github_context() -> Optional[GitHubExecutionContext]:
+    """Return the active GitHub OAuth execution context (if any)."""
+    return _active_github_context.get()
+
+
+def has_effective_github(settings_obj: Any = None) -> bool:
+    """Return True if a per-user GitHub OAuth token OR server GitHub token is active."""
+    ctx = _active_github_context.get()
+    if ctx is not None:
+        if ctx.source == "user_oauth":
+            return bool(ctx.access_token) and not ctx.is_revoked
+        if ctx.source == "server_env":
+            if settings_obj is not None and hasattr(settings_obj, "has_github"):
+                return bool(settings_obj.has_github)
+            return bool(ctx.access_token)
+        if settings_obj is not None and hasattr(settings_obj, "has_github"):
+            return bool(settings_obj.has_github)
+        return False
+
+    effective_settings = settings_obj or get_settings()
+    return bool(getattr(effective_settings, "has_github", False))
+
+
+def get_effective_github_token(settings_obj: Any = None) -> Optional[str]:
+    """Return the active GitHub token (user OAuth token takes precedence over server env)."""
+    ctx = _active_github_context.get()
+    if ctx is not None and ctx.access_token and not ctx.is_revoked:
+        return ctx.access_token
+    effective_settings = settings_obj or get_settings()
+    return getattr(effective_settings, "github_access_token", None)
+
+
+async def resolve_user_github_context(user_id: Optional[str]) -> GitHubExecutionContext:
+    """Resolve the active GitHub OAuth token for a user from DB, falling back to server env."""
+    settings = get_settings()
+    if user_id:
+        try:
+            db = get_db()
+            doc = await db.user_secrets.find_one({"user_id": user_id})
+            if doc:
+                oauth_status = doc.get("github_oauth_status", "not_configured")
+                if doc.get("github_oauth_encrypted_token") and oauth_status != "revoked":
+                    try:
+                        raw_token = decrypt_secret(doc["github_oauth_encrypted_token"])
+                    except ValueError:
+                        raw_token = ""
+                    if raw_token:
+                        return GitHubExecutionContext(
+                            user_id=user_id,
+                            access_token=raw_token,
+                            github_login=doc.get("github_oauth_login") or "",
+                            token_fingerprint=doc.get("github_oauth_token_fingerprint")
+                            or fingerprint_api_key(raw_token),
+                            masked_token=doc.get("github_oauth_masked_token")
+                            or mask_api_key(raw_token),
+                            scopes=tuple(doc.get("github_oauth_scopes") or ()),
+                            source="user_oauth",
+                            is_revoked=False,
+                        )
+        except RuntimeError:
+            pass
+
+    if settings.has_github and settings.github_access_token:
+        raw_env = settings.github_access_token
+        return GitHubExecutionContext(
+            user_id=user_id,
+            access_token=raw_env,
+            token_fingerprint="server-env",
+            masked_token=mask_api_key(raw_env),
+            source="server_env",
+            is_revoked=False,
+        )
+
+    return GitHubExecutionContext(user_id=user_id, source="none")
+
+
+@asynccontextmanager
+async def use_user_github_context(user_id: Optional[str]):
+    """Bind a user's resolved GitHub OAuth token to the current async execution context."""
+    ctx = await resolve_user_github_context(user_id)
+    token = _active_github_context.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _active_github_context.reset(token)
 
 
 def extract_token_usage(
@@ -732,6 +947,121 @@ async def delete_groq_secret(user_id: str) -> bool:
                 "groq_block_reason": None,
                 "groq_block_count": 0,
                 "updated_at": datetime.now(timezone.utc).replace(tzinfo=None),
+            }
+        },
+    )
+    return result.matched_count > 0
+
+
+# ── Supermemory secret CRUD ──────────────────────────────────────────────────
+
+
+async def get_supermemory_secret_status(user_id: str) -> SupermemorySecretStatusResponse:
+    """Return masked status for the current user's Supermemory API key."""
+    db = get_db()
+    settings = get_settings()
+    doc = await db.user_secrets.find_one({"user_id": user_id})
+    if not doc or not doc.get("supermemory_encrypted_key"):
+        return SupermemorySecretStatusResponse(
+            has_key=False,
+            status="not_configured",
+            server_fallback_available=settings.has_supermemory,
+        )
+
+    return SupermemorySecretStatusResponse(
+        has_key=True,
+        masked_key=doc.get("supermemory_masked_key", ""),
+        key_fingerprint=doc.get("supermemory_key_fingerprint", ""),
+        label=doc.get("supermemory_label", "Primary Supermemory Key"),
+        status="active",
+        server_fallback_available=settings.has_supermemory,
+        updated_at=doc.get("supermemory_updated_at") or doc.get("updated_at"),
+    )
+
+
+async def upsert_supermemory_secret(
+    user_id: str,
+    body: SupermemorySecretUpsertRequest,
+) -> SupermemorySecretStatusResponse:
+    """Save or replace the user's encrypted Supermemory API key."""
+    db = get_db()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    fp = fingerprint_api_key(body.api_key)
+    masked = mask_api_key(body.api_key)
+    encrypted = encrypt_secret(body.api_key)
+
+    await db.user_secrets.update_one(
+        {"user_id": user_id},
+        {
+            "$set": {
+                "user_id": user_id,
+                "supermemory_encrypted_key": encrypted,
+                "supermemory_masked_key": masked,
+                "supermemory_key_fingerprint": fp,
+                "supermemory_label": body.label,
+                "supermemory_status": "active",
+                "supermemory_updated_at": now,
+                "updated_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+    return await get_supermemory_secret_status(user_id)
+
+
+async def patch_supermemory_secret(
+    user_id: str,
+    body: SupermemorySecretPatchRequest,
+) -> Optional[SupermemorySecretStatusResponse]:
+    """Partially update the user's Supermemory secret (replace key or edit label)."""
+    db = get_db()
+    existing = await db.user_secrets.find_one({"user_id": user_id})
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    if not existing and not body.api_key:
+        return None
+
+    updates: dict[str, Any] = {
+        "user_id": user_id,
+        "supermemory_updated_at": now,
+        "updated_at": now,
+    }
+    if body.api_key is not None:
+        updates["supermemory_encrypted_key"] = encrypt_secret(body.api_key)
+        updates["supermemory_masked_key"] = mask_api_key(body.api_key)
+        updates["supermemory_key_fingerprint"] = fingerprint_api_key(body.api_key)
+        updates["supermemory_status"] = "active"
+    if body.label is not None:
+        updates["supermemory_label"] = body.label
+
+    if not existing:
+        updates.setdefault("supermemory_label", "Primary Supermemory Key")
+        updates.setdefault("created_at", now)
+
+    await db.user_secrets.update_one(
+        {"user_id": user_id},
+        {"$set": updates},
+        upsert=True,
+    )
+    return await get_supermemory_secret_status(user_id)
+
+
+async def delete_supermemory_secret(user_id: str) -> bool:
+    """Delete the user's stored Supermemory API key."""
+    db = get_db()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    result = await db.user_secrets.update_one(
+        {"user_id": user_id},
+        {
+            "$set": {
+                "supermemory_encrypted_key": None,
+                "supermemory_masked_key": "",
+                "supermemory_key_fingerprint": "",
+                "supermemory_label": "",
+                "supermemory_status": "not_configured",
+                "supermemory_updated_at": now,
+                "updated_at": now,
             }
         },
     )
