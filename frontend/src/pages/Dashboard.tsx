@@ -70,17 +70,24 @@ export default function Dashboard() {
   }
 
   return (
-    <main className="app-page dashboard-page">
-      <div className="dashboard-container">
+    <main className="app-page app-shell">
+      <div className="app-frame">
         <header className="dashboard-header">
           <div>
-            <span className="dashboard-kicker">YOUR WORKSPACE</span>
-            <h1 className="dashboard-title">
-              {user ? `Welcome back, ${user.username.split('_')[0]}` : 'My Resumes'}
+            <h1 className="page-pixel-title text-2xl sm:text-3xl">
+              {user ? (
+                <>
+                  Welcome back,{' '}
+                  <span className="page-pixel-highlight">
+                    {user.username.split('_')[0]}
+                  </span>
+                </>
+              ) : (
+                <>
+                  My <span className="page-pixel-highlight">resumes</span>
+                </>
+              )}
             </h1>
-            <p className="dashboard-subtitle">
-              Your next opportunity starts with a clear story.
-            </p>
           </div>
           <div className="dashboard-actions">
             <button onClick={handleNew} id="new-resume-btn" className="btn-secondary text-xs">
@@ -91,7 +98,7 @@ export default function Dashboard() {
               onClick={() => navigate('/upload-resume')}
               className="btn-secondary text-xs"
             >
-              <Upload className="w-4 h-4" /> Upload Resume
+              <Upload className="w-4 h-4" /> Upload
             </button>
             <button
               id="jd-resume-btn"
@@ -108,11 +115,11 @@ export default function Dashboard() {
             <span className="dashboard-feature-icon"><Sparkles aria-hidden="true" /></span>
             <span className="dashboard-feature-copy">
               <span className="dashboard-feature-heading">
-                <strong>Create with Job Description</strong>
+                <strong>Create with JD</strong>
                 <span className="dashboard-feature-tag">AI</span>
               </span>
               <span className="dashboard-feature-description">
-                Add a job description, choose a format, and tailor your saved profile.
+                Tailor your profile to a target job description.
               </span>
             </span>
             <ArrowRight className="dashboard-feature-arrow" aria-hidden="true" />
@@ -122,11 +129,11 @@ export default function Dashboard() {
             <span className="dashboard-feature-icon"><Upload aria-hidden="true" /></span>
             <span className="dashboard-feature-copy">
               <span className="dashboard-feature-heading">
-                <strong>Import Existing Resume</strong>
+                <strong>Import Resume</strong>
                 <span className="dashboard-feature-tag">PDF</span>
               </span>
               <span className="dashboard-feature-description">
-                Upload a PDF — extracts and maps your profile directly without AI.
+                Parse an existing PDF into your profile.
               </span>
             </span>
             <ArrowRight className="dashboard-feature-arrow" aria-hidden="true" />
@@ -136,11 +143,11 @@ export default function Dashboard() {
             <span className="dashboard-feature-icon"><Github aria-hidden="true" /></span>
             <span className="dashboard-feature-copy">
               <span className="dashboard-feature-heading">
-                <strong>Profile &amp; GitHub Sync</strong>
+                <strong>GitHub Sync</strong>
                 <span className="dashboard-feature-tag">OAUTH</span>
               </span>
               <span className="dashboard-feature-description">
-                Authorize private &amp; public repositories for semantic project ranking.
+                Sync repos for automatic project matching.
               </span>
             </span>
             <ArrowRight className="dashboard-feature-arrow" aria-hidden="true" />
@@ -163,10 +170,7 @@ export default function Dashboard() {
         </section>
 
         <div className="dashboard-section-heading">
-          <div>
-            <span className="dashboard-kicker">YOUR DOCUMENTS</span>
-            <h2>Your resumes</h2>
-          </div>
+          <h2>Your resumes</h2>
           <span>{resumes.length} resume{resumes.length !== 1 ? 's' : ''}</span>
         </div>
 
@@ -204,8 +208,10 @@ export default function Dashboard() {
                   <ScoreBadge score={resume.ats_score || resume.verification_score} />
                 </Link>
 
-                <div className="dashboard-resume-meta">
-                  <span>{resume.template_key}</span>
+                <div className="dashboard-resume-meta items-center">
+                  <span className="bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 px-2 py-0.5 rounded text-xs font-mono">
+                    {resume.template_key}
+                  </span>
                   {resume.verified && <span className="dashboard-meta-verified">✓ Verified</span>}
                   {resume.has_pdf && <span>PDF ready</span>}
                 </div>

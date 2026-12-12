@@ -1,6 +1,5 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
-  FileText,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -10,6 +9,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
+import PixelDocumentMark from '@/components/landing/PixelDocumentMark'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useAppTheme } from '@/utils/theme'
 
@@ -36,11 +36,11 @@ export default function Navbar() {
 
   return (
     <nav className="app-navbar sticky top-0 z-50 border-b glass">
-      <div className="max-w-[1140px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="max-w-[74rem] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
         {/* Brand */}
         <Link to="/dashboard" className="flex items-center gap-2.5 group">
-          <div className="app-navbar-mark w-8 h-8 rounded-lg flex items-center justify-center group-hover:scale-105 transition-transform">
-            <FileText className="w-4 h-4" />
+          <div className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--gf-brand)] group-hover:scale-105 transition-transform">
+            <PixelDocumentMark className="w-5 h-5" />
           </div>
           <span className="font-mono font-semibold text-sm tracking-tight text-[var(--gf-brand)]">
             buildCV

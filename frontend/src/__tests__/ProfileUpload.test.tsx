@@ -68,7 +68,7 @@ describe('Profile page resume upload', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Resume profile')).toBeTruthy()
+      expect(screen.getByRole('heading', { level: 1, name: /Resume profile/i })).toBeTruthy()
     })
 
     const fileInput = screen.getByTestId('profile-resume-file-input') as HTMLInputElement

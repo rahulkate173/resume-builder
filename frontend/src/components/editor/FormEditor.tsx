@@ -34,19 +34,19 @@ export default function FormEditor({ profileOnly = false }: { profileOnly?: bool
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className={clsx('flex flex-col', !profileOnly && 'h-full')}>
       {/* Tabs */}
-      <div className="flex overflow-x-auto border-b border-[#27272A] bg-[#09090B] px-2 pt-2 gap-0.5 shrink-0">
+      <div className="flex overflow-x-auto border-b border-[var(--gf-line)] bg-[var(--gf-surface)] px-3 pt-2 gap-1 shrink-0">
         {tabs.map(({ key, label, icon: Icon }) => (
           <button
             key={key}
             id={`tab-${key}`}
             onClick={() => setActiveTab(key)}
             className={clsx(
-              'flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-t-lg whitespace-nowrap transition-all border-b-2',
+              'flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-t-md whitespace-nowrap transition-all border-b-2 -mb-px',
               activeTab === key
-                ? 'border-white text-white bg-white/5'
-                : 'border-transparent text-zinc-500 hover:text-zinc-300 hover:bg-white/3'
+                ? 'border-[var(--gf-accent)] text-[var(--gf-brand)] bg-[var(--gf-paper)]'
+                : 'border-transparent text-[var(--gf-muted)] hover:text-[var(--gf-brand)] hover:bg-[var(--gf-hover)]'
             )}
           >
             <Icon className="w-3.5 h-3.5" />
@@ -56,7 +56,7 @@ export default function FormEditor({ profileOnly = false }: { profileOnly?: bool
       </div>
 
       {/* Section content */}
-      <div className="flex-1 overflow-y-auto p-4 animate-fade-in">
+      <div className={clsx('p-5 animate-fade-in', !profileOnly && 'flex-1 overflow-y-auto')}>
         {renderSection()}
       </div>
     </div>

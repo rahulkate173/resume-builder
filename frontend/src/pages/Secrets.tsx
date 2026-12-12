@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
-  ArrowLeft,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -304,19 +302,17 @@ export default function Secrets() {
   const groqIsBlocked = groqSecret?.status === 'blocked'
 
   return (
-    <main className="app-page px-4 py-8">
-      <div className="max-w-5xl mx-auto">
-        <Link to="/dashboard" className="btn-ghost text-xs mb-6 inline-flex">
-          <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
-        </Link>
-
+    <main className="app-page app-shell">
+      <div className="app-frame">
+      <div className="max-w-5xl mx-auto space-y-5">
         <div className="mb-6 pb-5 border-b border-[var(--gf-line)] flex flex-wrap items-end justify-between gap-4">
           <div>
-            <span className="dashboard-kicker text-[var(--gf-accent)]">MODEL CREDENTIALS · BYOK</span>
-            <h1 className="text-2xl font-bold tracking-tight text-[var(--gf-brand)] mt-1">Secrets</h1>
-            <p className="text-sm text-[var(--gf-text)] mt-1">
-              Add your personal Gemini / Groq API keys to power the AI agents. When a free-tier key
-              runs out or gets blocked, edit it with a new key and start again.
+            <span className="dashboard-kicker text-[var(--gf-accent)]">API KEYS</span>
+            <h1 className="page-pixel-title text-2xl sm:text-3xl mt-1.5">
+              API <span className="page-pixel-highlight">Secrets</span>
+            </h1>
+            <p className="text-sm text-[var(--gf-text)] mt-1.5">
+              Bring your own Gemini and Groq API keys. Swap keys anytime if you hit rate limits.
             </p>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -400,25 +396,25 @@ export default function Secrets() {
         <section className="card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-white/5 border border-[#27272A] flex items-center justify-center">
-                <KeyRound className="w-4 h-4 text-white" />
+              <div className="w-9 h-9 rounded-lg bg-[var(--gf-paper)] border border-[var(--gf-line)] flex items-center justify-center">
+                <KeyRound className="w-4 h-4 text-[var(--gf-brand)]" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold text-white">Gemini API Key</h2>
-                <p className="text-xs text-zinc-500">
-                  Stored encrypted per account and used by Bullet Rewriter, ATS Auditor, Resume Parser, and JD Pipeline.
+                <h2 className="text-sm font-semibold text-[var(--gf-brand)]">Gemini API Key</h2>
+                <p className="text-xs text-[var(--gf-text)]">
+                  Encrypted at rest. Powers tailoring, ATS checks, and parsing.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <label className="label text-xs">Model</label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="label text-xs mb-0">Model</label>
               <select
                 id="gemini-model-select"
                 value={geminiModel || (secret?.model || GEMINI_MODELS[0])}
                 onChange={handleGeminiModelChange}
                 disabled={saving}
-                className="input font-mono text-xs"
+                className="input font-mono text-xs w-auto min-w-[170px]"
               >
                 {GEMINI_MODELS.map((m) => (
                   <option key={m} value={m}>
@@ -433,17 +429,17 @@ export default function Secrets() {
                     id="edit-gemini-key-btn"
                     type="button"
                     onClick={() => setEditing(true)}
-                    className="btn-secondary text-xs py-2 px-3"
+                    className="btn-secondary text-xs py-2 px-3 whitespace-nowrap shrink-0"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    Edit / Replace Key
+                    Replace Key
                   </button>
                   <button
                     id="delete-gemini-key-btn"
                     type="button"
                     onClick={handleDelete}
                     disabled={saving}
-                    className="btn-ghost text-xs py-2 px-3 text-red-400 hover:text-red-300"
+                    className="btn-ghost text-xs py-2 px-3 text-red-500 hover:text-red-400 whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Remove
@@ -455,10 +451,10 @@ export default function Secrets() {
 
           {/* Saved Key Summary */}
           {secret?.has_key && !editing && (
-            <div className="p-4 rounded-xl border border-[#27272A] bg-[#09090B] flex flex-wrap items-center justify-between gap-4">
+            <div className="p-4 rounded-lg border border-[var(--gf-line)] bg-[var(--gf-paper)] flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-white">{secret.label}</span>
+                  <span className="text-sm font-semibold text-[var(--gf-brand)]">{secret.label}</span>
                   {secret.status === 'active' ? (
                     <span className="badge badge-score-high">
                       <CheckCircle2 className="w-3 h-3" /> Active
@@ -467,13 +463,13 @@ export default function Secrets() {
                     <span className="badge badge-score-low">Blocked / Over</span>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-zinc-400">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[var(--gf-muted)]">
                   <span>Key: {secret.masked_key}</span>
                   <span>ID: {secret.key_fingerprint}</span>
                   <span>Free limit: {secret.free_tier_token_limit.toLocaleString()} tokens</span>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs text-emerald-400">
+              <div className="flex items-center gap-2 text-xs text-emerald-500">
                 <ShieldCheck className="w-4 h-4" />
                 <span>Encrypted at rest</span>
               </div>
@@ -482,7 +478,7 @@ export default function Secrets() {
 
           {/* Add / Edit Key Form */}
           {(!secret?.has_key || editing) && (
-            <form onSubmit={handleSaveKey} className="space-y-4 pt-2 border-t border-[#27272A]">
+            <form onSubmit={handleSaveKey} className="space-y-4 pt-3 border-t border-[var(--gf-line)]">
               <div>
                 <label htmlFor="gemini-api-key-input" className="label">
                   {secret?.has_key ? 'New Gemini API Key (leave blank to keep existing key)' : 'Gemini API Key'}
@@ -575,25 +571,25 @@ export default function Secrets() {
         <section className="card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-white/5 border border-[#27272A] flex items-center justify-center">
-                <KeyRound className="w-4 h-4 text-white" />
+              <div className="w-9 h-9 rounded-lg bg-[var(--gf-paper)] border border-[var(--gf-line)] flex items-center justify-center">
+                <KeyRound className="w-4 h-4 text-[var(--gf-brand)]" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold text-white">Groq API Key</h2>
-                <p className="text-xs text-zinc-500">
-                  Stored encrypted per account and used by the Resume Parser agent to structure parsed PDF data into your profile.
+                <h2 className="text-sm font-semibold text-[var(--gf-brand)]">Groq API Key</h2>
+                <p className="text-xs text-[var(--gf-text)]">
+                  Encrypted at rest. Powers fast PDF parsing.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <label className="label text-xs">Model</label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="label text-xs mb-0">Model</label>
               <select
                 id="groq-model-select"
                 value={groqModel || (groqSecret?.model || GROQ_MODELS[0])}
                 onChange={handleGroqModelChange}
                 disabled={groqSaving}
-                className="input font-mono text-xs"
+                className="input font-mono text-xs w-auto min-w-[170px]"
               >
                 {GROQ_MODELS.map((m) => (
                   <option key={m} value={m}>
@@ -608,17 +604,17 @@ export default function Secrets() {
                     id="edit-groq-key-btn"
                     type="button"
                     onClick={() => setGroqEditing(true)}
-                    className="btn-secondary text-xs py-2 px-3"
+                    className="btn-secondary text-xs py-2 px-3 whitespace-nowrap shrink-0"
                   >
                     <Pencil className="w-3.5 h-3.5" />
-                    Edit / Replace Key
+                    Replace Key
                   </button>
                   <button
                     id="delete-groq-key-btn"
                     type="button"
                     onClick={handleDeleteGroq}
                     disabled={groqSaving}
-                    className="btn-ghost text-xs py-2 px-3 text-red-400 hover:text-red-300"
+                    className="btn-ghost text-xs py-2 px-3 text-red-500 hover:text-red-400 whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Remove
@@ -630,10 +626,10 @@ export default function Secrets() {
 
           {/* Saved Key Summary */}
           {groqSecret?.has_key && !groqEditing && (
-            <div className="p-4 rounded-xl border border-[#27272A] bg-[#09090B] flex flex-wrap items-center justify-between gap-4">
+            <div className="p-4 rounded-lg border border-[var(--gf-line)] bg-[var(--gf-paper)] flex flex-wrap items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-white">{groqSecret.label}</span>
+                  <span className="text-sm font-semibold text-[var(--gf-brand)]">{groqSecret.label}</span>
                   {groqSecret.status === 'active' ? (
                     <span className="badge badge-score-high">
                       <CheckCircle2 className="w-3 h-3" /> Active
@@ -642,12 +638,12 @@ export default function Secrets() {
                     <span className="badge badge-score-low">Blocked / Over</span>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-zinc-400">
+                <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[var(--gf-muted)]">
                   <span>Key: {groqSecret.masked_key}</span>
                   <span>ID: {groqSecret.key_fingerprint}</span>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs text-emerald-400">
+              <div className="flex items-center gap-2 text-xs text-emerald-500">
                 <ShieldCheck className="w-4 h-4" />
                 <span>Encrypted at rest</span>
               </div>
@@ -656,7 +652,7 @@ export default function Secrets() {
 
           {/* Add / Edit Key Form */}
           {(!groqSecret?.has_key || groqEditing) && (
-            <form onSubmit={handleSaveGroqKey} className="space-y-4 pt-2 border-t border-[#27272A]">
+            <form onSubmit={handleSaveGroqKey} className="space-y-4 pt-3 border-t border-[var(--gf-line)]">
               <div>
                 <label htmlFor="groq-api-key-input" className="label">
                   {groqSecret?.has_key
@@ -740,6 +736,7 @@ export default function Secrets() {
           onRefresh={() => void loadData(scope)}
           loading={obsLoading}
         />
+      </div>
       </div>
     </main>
   )
