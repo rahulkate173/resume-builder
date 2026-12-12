@@ -8,6 +8,7 @@ export default {
         sans: ['Inter', 'system-ui', 'sans-serif'],
         mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
         serif: ['Merriweather', 'Georgia', 'serif'],
+        pixel: ['Geist Pixel Circle', 'Doto', 'monospace'],
       },
       colors: {
         // Light mode

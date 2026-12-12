@@ -450,22 +450,23 @@ export default function JDResumePage() {
   }
 
   return (
-    <main className="app-page px-4 py-10">
-      <div className="max-w-3xl mx-auto">
+    <main className="app-page app-shell">
+      <div className="app-frame">
+        <div className="max-w-3xl mx-auto">
 
         {/* Header */}
         <div className="mb-8 border-b border-[var(--gf-line)] pb-6">
           <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--gf-accent)]">
-            LANGGRAPH 7-AGENT PIPELINE
+            JD TAILORING
           </span>
-          <h1 className="text-3xl sm:text-4xl font-bold text-[var(--gf-brand)] mt-1.5 mb-2 tracking-tight">
+          <h1 className="page-pixel-title text-2xl sm:text-4xl mt-1.5 mb-2.5">
             Create Resume with{' '}
-            <span className="text-[var(--gf-accent)]">
+            <span className="page-pixel-highlight">
               Job Description
             </span>
           </h1>
           <p className="text-[var(--gf-text)] text-sm max-w-xl leading-relaxed">
-            Tailor your saved profile and synced GitHub repositories to a target role with live ATS verification.
+            Tailor your profile and GitHub projects to a target role with live ATS checks.
           </p>
         </div>
 
@@ -504,8 +505,8 @@ export default function JDResumePage() {
                   required
                 />
               </div>
-              <p className="text-[11px] text-zinc-600 mt-1">
-                Our Web Search Agent will gather company intel from the web.
+              <p className="text-[11px] text-[var(--gf-muted)] mt-1">
+                Used to research company context.
               </p>
             </div>
 
@@ -528,8 +529,8 @@ export default function JDResumePage() {
                   onChange={(e) => setForm({ ...form, companyUrl: e.target.value })}
                 />
               </div>
-              <p className="text-[11px] text-zinc-600 mt-1">
-                Optionally focus Tavily company research on the official website; leave blank to search by company name.
+              <p className="text-[11px] text-[var(--gf-muted)] mt-1">
+                Optional. Helps pull accurate company context.
               </p>
             </div>
 
@@ -626,8 +627,8 @@ export default function JDResumePage() {
                     Verify Company Info
                   </h2>
                 </div>
-                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-zinc-400">
-                  {hitlData.tavily_used ? 'Web search (Tavily)' : 'Fallback company context'}
+                <span className="text-[11px] font-mono px-2.5 py-1 rounded-full border border-[var(--gf-line)] bg-[var(--gf-surface)] text-[var(--gf-muted)]">
+                  {hitlData.tavily_used ? 'Web search' : 'Fallback company context'}
                 </span>
               </div>
 
@@ -1153,6 +1154,7 @@ export default function JDResumePage() {
             )}
           </div>
         )}
+        </div>
       </div>
     </main>
   )

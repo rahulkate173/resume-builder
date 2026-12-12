@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, ExternalLink, FileText, Github, Loader2, Save, Search, Upload } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Check, ExternalLink, FileText, Github, Loader2, Save, Search, Upload } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { profileApi } from '@/api/client'
 import FormEditor from '@/components/editor/FormEditor'
@@ -271,39 +270,35 @@ export default function Profile() {
   }
 
   return (
-    <main className="app-page px-4 py-8">
-      <div className="max-w-3xl mx-auto">
-        <Link to="/dashboard" className="btn-ghost text-xs mb-6 inline-flex">
-          <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
-        </Link>
-
+    <main className="app-page app-shell">
+      <div className="app-frame">
+        <div className="max-w-3xl mx-auto">
         <div className="mb-6 pb-5 border-b border-[var(--gf-line)] flex flex-wrap items-end justify-between gap-4">
-          <div>
+          <div className="flex-1 min-w-[260px]">
             <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--gf-accent)]">
-              CANDIDATE WORKSPACE · PROFILE &amp; GITHUB
+              PROFILE
             </span>
-            <h1 className="text-2xl font-bold text-[var(--gf-brand)] mt-1">Resume profile</h1>
-            <p className="text-sm text-zinc-500 mt-1">
-              Add your details manually or upload an old resume to auto-fill and save your profile. Missing fields stay blank so you can fill them in.
+            <h1 className="page-pixel-title text-2xl sm:text-3xl mt-1.5">
+              Resume <span className="page-pixel-highlight">profile</span>
+            </h1>
+            <p className="text-sm text-[var(--gf-text)] mt-1.5">
+              Edit your details or upload a resume to auto-fill.
             </p>
-            <div className="mt-3 flex items-center justify-between gap-3 p-3 rounded-lg border border-white/10 bg-white/5 text-xs">
-              <span className="flex items-center gap-2 text-zinc-300">
-                <FileText className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+            <div className="mt-3 flex items-center justify-between gap-3 p-3 rounded-lg border border-[var(--gf-line)] bg-[var(--gf-surface)] text-xs">
+              <span className="flex items-center gap-2 text-[var(--gf-ink)]">
+                <FileText className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
                 <span>
-                  Use Groq AI for structuring{' '}
-                  <span className="text-zinc-500">
-                    ({useGroq ? 'Groq AI enabled' : 'Deterministic Python'})
-                  </span>
+                  AI-assisted PDF parsing
                 </span>
               </span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={useGroq}
-                aria-label="Use Groq AI for structuring"
+                aria-label="AI-assisted PDF parsing"
                 onClick={() => setUseGroq(!useGroq)}
                 className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 ${
-                  useGroq ? 'bg-emerald-500' : 'bg-zinc-500'
+                  useGroq ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-600'
                 }`}
               >
                 <span
@@ -334,7 +329,7 @@ export default function Profile() {
               className="btn-secondary text-xs"
             >
               {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-              {uploading ? 'Importing Resume…' : 'Upload Old Resume'}
+              {uploading ? 'Importing Resume…' : 'Upload Resume'}
             </button>
           </div>
         </div>
@@ -360,7 +355,7 @@ export default function Profile() {
           </div>
         )}
 
-        <section className="card overflow-hidden h-[640px]">
+        <section className="card overflow-hidden">
           <FormEditor profileOnly />
         </section>
 
@@ -476,9 +471,10 @@ export default function Profile() {
           </section>
         )}
 
-        <p className="text-xs text-zinc-600 mt-6">
+        <p className="text-xs text-[var(--gf-muted)] mt-6">
           {projects.length} project{projects.length === 1 ? '' : 's'} currently saved in your profile and available to resume generation.
         </p>
+        </div>
       </div>
     </main>
   )

@@ -28,15 +28,17 @@ describe('gofunc-inspired UI redesign', () => {
     })
   })
 
-  it('renders clean header without green status dot and links Open lab to /login', () => {
+  it('renders clean header without green status dot and links Open studio to /login', () => {
     render(
       <MemoryRouter>
         <Landing backendStatus="online" />
       </MemoryRouter>
     )
     expect(screen.queryByRole('status')).toBeNull()
-    expect(screen.getAllByText(/buildCV/i).length).toBeGreaterThan(0)
-    expect(screen.getByRole('link', { name: /open lab/i }).getAttribute('href')).toBe('/login')
+    expect(screen.getAllByText(/buildcv/i).length).toBeGreaterThan(0)
+    const studioLinks = screen.getAllByRole('link', { name: /open studio/i })
+    expect(studioLinks.length).toBeGreaterThan(0)
+    expect(studioLinks.every((el) => el.getAttribute('href') === '/login')).toBe(true)
   })
 
   it('switches ResumeLabStage tabs and updates resume template presets', () => {
@@ -71,7 +73,7 @@ describe('gofunc-inspired UI redesign', () => {
     expect(window.localStorage.getItem('app-theme')).toBe('dark')
   })
 
-  it('highlights active route in Navbar and renders Dashboard Profile & GitHub tool', async () => {
+  it('highlights active route in Navbar and renders Dashboard GitHub Sync & JD cards', async () => {
     vi.spyOn(resumeApi, 'list').mockResolvedValue({ data: [] } as any)
 
     render(
@@ -85,8 +87,9 @@ describe('gofunc-inspired UI redesign', () => {
     expect(dashLinks.some((el) => el.className.includes('border-[var(--gf-accent)]'))).toBe(true)
 
     await waitFor(() => {
-      expect(screen.getByText(/Profile & GitHub Sync/i)).toBeTruthy()
-      expect(screen.getByText(/Create with Job Description/i)).toBeTruthy()
+      expect(screen.getByText(/GitHub Sync/i)).toBeTruthy()
+      expect(screen.getByRole('link', { name: /Create with JD/i })).toBeTruthy()
+      expect(screen.getByText(/Import Resume/i)).toBeTruthy()
     })
   })
 })

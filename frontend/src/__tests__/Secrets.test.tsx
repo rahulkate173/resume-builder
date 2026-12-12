@@ -189,7 +189,7 @@ describe('Navbar & Secrets page', () => {
     expect(screen.getByRole('img', { name: /Gemini token consumption and block timeline chart/i })).toBeTruthy()
     expect(screen.getAllByText(/AIza••••1111/).length).toBeGreaterThanOrEqual(1)
 
-    fireEvent.click(screen.getByRole('button', { name: /Edit \/ Replace Key/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Replace Key/i }))
 
     const input = screen.getByLabelText(/New Gemini API Key/i)
     fireEvent.change(input, { target: { value: 'AIzaSyNewRotatedKey2222' } })
