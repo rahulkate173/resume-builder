@@ -51,6 +51,31 @@ def test_skills_md_loads_and_contains_agent_rules():
     assert "Human-in-the-Loop" in content
 
 
+def test_build_groq_chat_model_uses_max_retries_without_warnings(monkeypatch):
+    import warnings
+    from app.agents import llm
+
+    monkeypatch.setattr(
+        llm,
+        "get_settings",
+        lambda: Settings(
+            _env_file=None,
+            debug=True,
+            groq_api_key="gsk_test_no_warn_1234",
+            groq_agent_model="qwen/qwen3.8-27b",
+        ),
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        chat = llm.build_groq_chat_model(temperature=0.0, max_tokens=256)
+
+    user_warnings = [w for w in caught if issubclass(w.category, UserWarning)]
+    assert user_warnings == []
+    assert chat.max_retries == 2
+    assert chat.reasoning_effort == "none"
+
+
 @pytest.mark.asyncio
 async def test_gemini_main_receives_skills_md_tavily_feedback_and_new_prompt(monkeypatch):
     captured: dict = {}

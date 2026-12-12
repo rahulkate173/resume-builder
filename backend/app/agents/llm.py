@@ -266,7 +266,7 @@ def build_groq_chat_model(
         base_url = base_url[: -len("/openai/v1")]
     extra: dict = {}
     if "qwen" in effective_model.lower():
-        extra["model_kwargs"] = {"reasoning_effort": "none"}
+        extra["reasoning_effort"] = "none"
 
     return ChatGroq(
         groq_api_key=effective_key,
@@ -274,7 +274,7 @@ def build_groq_chat_model(
         base_url=base_url or "https://api.groq.com",
         temperature=temperature,
         max_tokens=max_tokens,
-        retries=2,
+        max_retries=2,
         timeout=settings.groq_timeout_seconds,
         **extra,
     )

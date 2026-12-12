@@ -173,9 +173,7 @@ class GroqPdfParserAgent:
         target_model = model_name or self.model
         extra_kwargs: dict[str, Any] = {}
         if "qwen" in target_model.lower():
-            extra_kwargs["model_kwargs"] = {
-                "reasoning_effort": "none",
-            }
+            extra_kwargs["reasoning_effort"] = "none"
 
         async def _invoke(with_extra: bool) -> str:
             kwargs: dict[str, Any] = {
