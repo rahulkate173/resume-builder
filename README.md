@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧠 AI Resume Builder v2
+# 🧠 AI Resume Builder --> BuildCV v2
 
 **Production-grade, decoupled full-stack resume platform powered by LangGraph multi-agent orchestration, dual-LLM routing (Gemini + Groq), MCP integrations, and live LaTeX-to-PDF compilation.**
 
