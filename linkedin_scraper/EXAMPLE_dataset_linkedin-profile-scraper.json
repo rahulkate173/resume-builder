@@ -1,0 +1,969 @@
+[
+  {
+    "id": "ACoAAERY4ikB8MsswFc9scAUJ2VqZo9GtJPKB3s",
+    "publicIdentifier": "yashodeep-hundiwale-609029280",
+    "linkedinUrl": "https://www.linkedin.com/in/yashodeep-hundiwale-609029280",
+    "firstName": "Yashodeep",
+    "lastName": "Hundiwale",
+    "pronoun": null,
+    "emails": [],
+    "headline": "Building Production Grade Backend",
+    "openToWork": true,
+    "hiring": false,
+    "premium": false,
+    "influencer": false,
+    "memorialized": false,
+    "creator": false,
+    "location": {
+      "linkedinText": "Pune/Pimpri-Chinchwad Area",
+      "countryCode": "IN",
+      "parsed": {
+        "text": "Pune, India",
+        "countryCode": "IN",
+        "regionCode": null,
+        "country": "India",
+        "countryFull": "India",
+        "state": "Maharashtra",
+        "city": "Pune"
+      }
+    },
+    "objectUrn": "1146675753",
+    "registeredAt": "2023-06-19T11:04:57.880Z",
+    "topSkills": [
+      "Data Analysis",
+      "Machine Learning",
+      "Python (Programming Language)",
+      "Big Data",
+      "Web Development"
+    ],
+    "connectionsCount": 2366,
+    "followerCount": 2369,
+    "verified": false,
+    "about": "Generative AI | Langchain | Large Language Models LLM | Agentic Framework (CrewAI, LangGraph, AutoGen) | AWS | NLP | Azure. Results-driven AI/ML Engineer, developing innovative solutions. Recognized for excellence in execution and client impact. Currently contributing to leverage Python and Generative AI technologies. Proven expertise in Prompt Engineering, optimizing Chatbot responses, and enhancing user experiences. Skilled in PostgreSQL for efficient data management and storage, with proficiency in deploying applications as Azure Functions.",
+    "industry": {
+      "id": 68,
+      "name": "Higher Education"
+    },
+    "currentPosition": [],
+    "profileTopEducation": [
+      {
+        "schoolName": "Savitribai Phule Pune University",
+        "description": null,
+        "insights": "Activities and societies: Deep learning",
+        "grade": null,
+        "skills": null,
+        "schoolLinkedinUrl": "https://www.linkedin.com/company/15094398/",
+        "schoolId": "15094398",
+        "degree": "Bachelor of Engineering - BE",
+        "fieldOfStudy": "Artificial Intelligence",
+        "period": "Sep 2024 - Sep 2028",
+        "startDate": {
+          "month": "Sep",
+          "year": 2024,
+          "text": "Sep 2024"
+        },
+        "endDate": {
+          "month": "Sep",
+          "year": 2028,
+          "text": "Sep 2028"
+        },
+        "schoolLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_400_400/company-logo_400_400/0/1631345386058?e=1798070400&v=beta&t=fSkePwJqZ5DNMocNitTtuReBd2B4zNBd_wu3Y4GkGRs",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_400_400/company-logo_400_400/0/1631345386058?e=1798070400&v=beta&t=fSkePwJqZ5DNMocNitTtuReBd2B4zNBd_wu3Y4GkGRs",
+              "width": 400,
+              "height": 400
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_200_200/company-logo_200_200/0/1631345386058?e=1798070400&v=beta&t=DxI0HqGx55VRROZmxHGw0Pau9iEYIJO09WIxpMev_ic",
+              "width": 200,
+              "height": 200
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_100_100/company-logo_100_100/0/1631345386058?e=1798070400&v=beta&t=S-LvAIzhudFhPjVptd_ckaWbIsjBmd9WN3I1LnL1ix0",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        }
+      }
+    ],
+    "profileActions": [],
+    "profilePicture": {
+      "url": "https://media.licdn.com/dms/image/v2/D4D03AQGbXpbfAo9muA/profile-displayphoto-crop_800_800/B4DZj_qwEiGkAM-/0/1756636055319?e=1798070400&v=beta&t=h1OHEw1hSqfN0feuKzT1enqk1V7jGDLYo0epdua30mE",
+      "sizes": [
+        {
+          "url": "https://media.licdn.com/dms/image/v2/D4D03AQGbXpbfAo9muA/profile-displayphoto-crop_800_800/B4DZj_qwEiGkAM-/0/1756636055319?e=1798070400&v=beta&t=h1OHEw1hSqfN0feuKzT1enqk1V7jGDLYo0epdua30mE",
+          "width": 800,
+          "height": 800
+        },
+        {
+          "url": "https://media.licdn.com/dms/image/v2/D4D03AQGbXpbfAo9muA/profile-displayphoto-scale_400_400/B4DZj_qwEiGkAk-/0/1756636055420?e=1798070400&v=beta&t=sg1pPI9ekDR0L81DtOD0-Qq85Ax3BJp0WJxgnWopvD8",
+          "width": 400,
+          "height": 400
+        },
+        {
+          "url": "https://media.licdn.com/dms/image/v2/D4D03AQGbXpbfAo9muA/profile-displayphoto-scale_200_200/B4DZj_qwEiGkAc-/0/1756636055420?e=1798070400&v=beta&t=ltJXrkuyU-88XwrhmfeV2Dy28ddY4m_aISBN6eP44Us",
+          "width": 200,
+          "height": 200
+        },
+        {
+          "url": "https://media.licdn.com/dms/image/v2/D4D03AQGbXpbfAo9muA/profile-displayphoto-scale_100_100/B4DZj_qwEiGkAg-/0/1756636055420?e=1798070400&v=beta&t=l9p0CjI1s2kMLfbMpE2Al5bKj9-oWVHBt-SzbY8BP34",
+          "width": 100,
+          "height": 100
+        }
+      ]
+    },
+    "coverPicture": {
+      "url": "https://media.licdn.com/dms/image/v2/D4D16AQHgT7DPcdYEQw/profile-displaybackgroundimage-shrink_350_1400/B4DZj9AFfeIYAY-/0/1756591315793?e=1798070400&v=beta&t=837r8HK6jlX2n0ZUSg8pFwYFvvWt7j69VsRxAoqfBeM",
+      "sizes": [
+        {
+          "url": "https://media.licdn.com/dms/image/v2/D4D16AQHgT7DPcdYEQw/profile-displaybackgroundimage-shrink_350_1400/B4DZj9AFfeIYAY-/0/1756591315793?e=1798070400&v=beta&t=837r8HK6jlX2n0ZUSg8pFwYFvvWt7j69VsRxAoqfBeM",
+          "width": 1080,
+          "height": 270
+        },
+        {
+          "url": "https://media.licdn.com/dms/image/v2/D4D16AQHgT7DPcdYEQw/profile-displaybackgroundimage-shrink_200_800/B4DZj9AFfeIYAU-/0/1756591315793?e=1798070400&v=beta&t=-aUJAMIfoXNOc3Ta0iANEH0K6569_RuPxGoRzWiTAz4",
+          "width": 800,
+          "height": 200
+        }
+      ]
+    },
+    "photo": "https://media.licdn.com/dms/image/v2/D4D03AQGbXpbfAo9muA/profile-displayphoto-crop_800_800/B4DZj_qwEiGkAM-/0/1756636055319?e=1798070400&v=beta&t=h1OHEw1hSqfN0feuKzT1enqk1V7jGDLYo0epdua30mE",
+    "profileLocales": [
+      {
+        "country": "US",
+        "language": "en"
+      }
+    ],
+    "primaryLocale": {
+      "country": "US",
+      "language": "en"
+    },
+    "multiLocaleHeadline": [
+      {
+        "headline": "Building Production Grade Backend",
+        "locale": "en_US"
+      }
+    ],
+    "services": null,
+    "experience": [
+      {
+        "position": "Contributor",
+        "location": null,
+        "employmentType": "Part-time",
+        "workplaceType": "Remote",
+        "companyName": "GirlScript Summer of Code",
+        "companyUniversalName": "girlscriptsoc",
+        "companyLinkedinUrl": "https://www.linkedin.com/company/girlscriptsoc/",
+        "companyId": "14488336",
+        "duration": "4 mos",
+        "description": "Contributed to multiple open-source web projects under GSSoC 2025. Worked on feature implementation, bug fixes, and documentation improvements. Collaborated with maintainers and fellow contributors using Git, GitHub, and best coding practices. Strengthened my Backend skills in Python, FastApi, Django, and API integration through real-world projects.",
+        "skills": null,
+        "startDate": {
+          "month": "Jul",
+          "year": 2025,
+          "text": "Jul 2025"
+        },
+        "endDate": {
+          "month": "Oct",
+          "year": 2025,
+          "text": "Oct 2025"
+        },
+        "companyLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/C510BAQGSObrO0QPlMQ/company-logo_400_400/company-logo_400_400/0/1630597186826/girlscriptsoc_logo?e=1798070400&v=beta&t=mJs8kelHfk1ytJJY_FTe_nJbnXQB6WcjuZyn5vJP-mU",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C510BAQGSObrO0QPlMQ/company-logo_400_400/company-logo_400_400/0/1630597186826/girlscriptsoc_logo?e=1798070400&v=beta&t=mJs8kelHfk1ytJJY_FTe_nJbnXQB6WcjuZyn5vJP-mU",
+              "width": 400,
+              "height": 400
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C510BAQGSObrO0QPlMQ/company-logo_200_200/company-logo_200_200/0/1630597186826/girlscriptsoc_logo?e=1798070400&v=beta&t=3kKlgFg2F7gUrytlgKtICVtxsg8ix7qAVJsYlJv3c4c",
+              "width": 200,
+              "height": 200
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C510BAQGSObrO0QPlMQ/company-logo_100_100/company-logo_100_100/0/1630597186826/girlscriptsoc_logo?e=1798070400&v=beta&t=_5J9efsLUIMuE-pUULTNMNEL87zqHTmfTDqPTlGw8Xs",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        },
+        "geoId": null
+      }
+    ],
+    "education": [
+      {
+        "schoolName": "Savitribai Phule Pune University",
+        "description": null,
+        "insights": "Activities and societies: Deep learning",
+        "grade": null,
+        "skills": null,
+        "schoolLinkedinUrl": "https://www.linkedin.com/company/15094398/",
+        "schoolId": "15094398",
+        "degree": "Bachelor of Engineering - BE",
+        "fieldOfStudy": "Artificial Intelligence",
+        "period": "Sep 2024 - Sep 2028",
+        "startDate": {
+          "month": "Sep",
+          "year": 2024,
+          "text": "Sep 2024"
+        },
+        "endDate": {
+          "month": "Sep",
+          "year": 2028,
+          "text": "Sep 2028"
+        },
+        "schoolLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_400_400/company-logo_400_400/0/1631345386058?e=1798070400&v=beta&t=fSkePwJqZ5DNMocNitTtuReBd2B4zNBd_wu3Y4GkGRs",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_400_400/company-logo_400_400/0/1631345386058?e=1798070400&v=beta&t=fSkePwJqZ5DNMocNitTtuReBd2B4zNBd_wu3Y4GkGRs",
+              "width": 400,
+              "height": 400
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_200_200/company-logo_200_200/0/1631345386058?e=1798070400&v=beta&t=DxI0HqGx55VRROZmxHGw0Pau9iEYIJO09WIxpMev_ic",
+              "width": 200,
+              "height": 200
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/C4E0BAQEFsIyAZyuMwA/company-logo_100_100/company-logo_100_100/0/1631345386058?e=1798070400&v=beta&t=S-LvAIzhudFhPjVptd_ckaWbIsjBmd9WN3I1LnL1ix0",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        }
+      },
+      {
+        "schoolName": "Fergusson College, Pune",
+        "description": null,
+        "insights": "Activities and societies: Football",
+        "grade": null,
+        "skills": null,
+        "schoolLinkedinUrl": "https://www.linkedin.com/company/15141107/",
+        "schoolId": "15141107",
+        "degree": "Higher Secondary Education",
+        "fieldOfStudy": "Science",
+        "period": "Jul 2022 - Apr 2024",
+        "startDate": {
+          "month": "Jul",
+          "year": 2022,
+          "text": "Jul 2022"
+        },
+        "endDate": {
+          "month": "Apr",
+          "year": 2024,
+          "text": "Apr 2024"
+        },
+        "schoolLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/D4D0BAQHtivWf7i9jUA/company-logo_400_400/company-logo_400_400/0/1699360559127?e=1798070400&v=beta&t=LEuovDPD49Z7-nzkxih2m_74f22x_98CTilT9WGQ0iQ",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4D0BAQHtivWf7i9jUA/company-logo_400_400/company-logo_400_400/0/1699360559127?e=1798070400&v=beta&t=LEuovDPD49Z7-nzkxih2m_74f22x_98CTilT9WGQ0iQ",
+              "width": 400,
+              "height": 400
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4D0BAQHtivWf7i9jUA/company-logo_200_200/company-logo_200_200/0/1699360559127?e=1798070400&v=beta&t=ZdR1zWtTplRkd2ZuVjzOaVRVnH0j8L3kYKlVa4Xw69c",
+              "width": 200,
+              "height": 200
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4D0BAQHtivWf7i9jUA/company-logo_100_100/company-logo_100_100/0/1699360559127?e=1798070400&v=beta&t=IQWQQLF2YHXXFaHOx3Lo3zYa6_1Gprlxlb34rUHYGzQ",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        }
+      }
+    ],
+    "certifications": [
+      {
+        "title": "5-Day AI Agents Intensive Course with Google",
+        "issuedBy": "Kaggle",
+        "issuedAt": "Dec 2025",
+        "link": "https://www.kaggle.com/certification/badges/yashodeephundiwale/105",
+        "credentialId": null,
+        "issuedByLink": null,
+        "issuedByLogo": {
+          "url": null,
+          "sizes": []
+        }
+      },
+      {
+        "title": " Oracle Cloud Infrastructure 2025 Certified Generative AI Professional",
+        "issuedBy": "Oracle",
+        "issuedAt": "Sep 2025",
+        "link": null,
+        "credentialId": null,
+        "issuedByLink": "https://www.linkedin.com/company/1028/",
+        "issuedByLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_400_400/company-logo_400_400/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=C-pSREdiFd0V5uJNcfU3fnNkh_wxlraqWPPzKi_tVvc",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_400_400/company-logo_400_400/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=C-pSREdiFd0V5uJNcfU3fnNkh_wxlraqWPPzKi_tVvc",
+              "width": 400,
+              "height": 400
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_200_200/company-logo_200_200/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=j53vW2xD4n9GJRJtI9qTJAnlW_EEzmuLDJjRE7ALUbo",
+              "width": 200,
+              "height": 200
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_100_100/company-logo_100_100/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=Qh0VoHC9keTD_Z3in2D3lpD7gH2BR7Km0N9dP6I0tG8",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        }
+      },
+      {
+        "title": "The Ultimate Job Ready Data Science Course",
+        "issuedBy": "Code with Harry",
+        "issuedAt": "Sep 2025",
+        "link": null,
+        "credentialId": null,
+        "issuedByLink": "https://www.linkedin.com/company/93951655/",
+        "issuedByLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/D560BAQEh7OTdYhND3g/img-crop_100/B56ZaZ9F_dHsAM-/0/1746339654310?e=1798070400&v=beta&t=ep6F48phao-g3J5TDDpyog213SSj_UjXYug7lK6485U",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D560BAQEh7OTdYhND3g/img-crop_100/B56ZaZ9F_dHsAM-/0/1746339654310?e=1798070400&v=beta&t=ep6F48phao-g3J5TDDpyog213SSj_UjXYug7lK6485U",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        }
+      },
+      {
+        "title": "Oracle Cloud Application Foundation Certified Implementation Specialist",
+        "issuedBy": "Oracle",
+        "issuedAt": "Aug 2025",
+        "link": null,
+        "credentialId": null,
+        "issuedByLink": "https://www.linkedin.com/company/1028/",
+        "issuedByLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_400_400/company-logo_400_400/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=C-pSREdiFd0V5uJNcfU3fnNkh_wxlraqWPPzKi_tVvc",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_400_400/company-logo_400_400/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=C-pSREdiFd0V5uJNcfU3fnNkh_wxlraqWPPzKi_tVvc",
+              "width": 400,
+              "height": 400
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_200_200/company-logo_200_200/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=j53vW2xD4n9GJRJtI9qTJAnlW_EEzmuLDJjRE7ALUbo",
+              "width": 200,
+              "height": 200
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_100_100/company-logo_100_100/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=Qh0VoHC9keTD_Z3in2D3lpD7gH2BR7Km0N9dP6I0tG8",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        }
+      },
+      {
+        "title": "Oracle Cloud Infrastructure 2025 Certified Data Science Professional ",
+        "issuedBy": "Oracle",
+        "issuedAt": "Aug 2025",
+        "link": null,
+        "credentialId": null,
+        "issuedByLink": "https://www.linkedin.com/company/1028/",
+        "issuedByLogo": {
+          "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_400_400/company-logo_400_400/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=C-pSREdiFd0V5uJNcfU3fnNkh_wxlraqWPPzKi_tVvc",
+          "sizes": [
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_400_400/company-logo_400_400/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=C-pSREdiFd0V5uJNcfU3fnNkh_wxlraqWPPzKi_tVvc",
+              "width": 400,
+              "height": 400
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_200_200/company-logo_200_200/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=j53vW2xD4n9GJRJtI9qTJAnlW_EEzmuLDJjRE7ALUbo",
+              "width": 200,
+              "height": 200
+            },
+            {
+              "url": "https://media.licdn.com/dms/image/v2/D4E0BAQHYCgYovUuPtQ/company-logo_100_100/company-logo_100_100/0/1665755678957/oracle_logo?e=1798070400&v=beta&t=Qh0VoHC9keTD_Z3in2D3lpD7gH2BR7Km0N9dP6I0tG8",
+              "width": 100,
+              "height": 100
+            }
+          ]
+        }
+      }
+    ],
+    "projects": [
+      {
+        "title": "CAT vs DOG Classification",
+        "duration": null,
+        "startDate": null,
+        "endDate": null,
+        "description": "An end-to-end machine learning project that classifies images of cats and dogs using Convolutional Neural Networks (CNN) with a user-friendly Streamlit web interface."
+      }
+    ],
+    "volunteering": [],
+    "receivedRecommendations": [],
+    "skills": [
+      {
+        "name": "LangChain",
+        "positions": [
+          " Oracle Cloud Infrastructure 2025 Certified Generative AI Professional",
+          "5-Day AI Agents Intensive Course with Google"
+        ]
+      },
+      {
+        "name": "Large Language Models (LLM)",
+        "positions": [
+          " Oracle Cloud Infrastructure 2025 Certified Generative AI Professional"
+        ]
+      },
+      {
+        "name": "Large Language Model Operations (LLMOps)",
+        "positions": [
+          " Oracle Cloud Infrastructure 2025 Certified Generative AI Professional"
+        ]
+      },
+      {
+        "name": "FlashDevelop"
+      },
+      {
+        "name": "Amazon EC2"
+      },
+      {
+        "name": "Streams"
+      },
+      {
+        "name": "Data Structures"
+      },
+      {
+        "name": "C++"
+      },
+      {
+        "name": "Logistic Regression"
+      },
+      {
+        "name": "Natural Language Processing (NLP)"
+      },
+      {
+        "name": "Desktop Deployment"
+      },
+      {
+        "name": "Spam Filtering"
+      },
+      {
+        "name": "Cloud Computing"
+      },
+      {
+        "name": "Recommender Systems"
+      },
+      {
+        "name": "Scientific Computing"
+      },
+      {
+        "name": "Automated Clustering"
+      },
+      {
+        "name": "Programming"
+      },
+      {
+        "name": "Data AI"
+      },
+      {
+        "name": "Engineering Education"
+      },
+      {
+        "name": "Collaborative Filtering"
+      },
+      {
+        "name": "Back-End Web Development"
+      },
+      {
+        "name": "SQL"
+      },
+      {
+        "name": "Word Embeddings"
+      },
+      {
+        "name": "AWS CodeDeploy"
+      },
+      {
+        "name": "Computer Literacy"
+      },
+      {
+        "name": "Facial Recognition"
+      },
+      {
+        "name": "Emotion Recognition"
+      },
+      {
+        "name": "Regression Models"
+      },
+      {
+        "name": "Book Marketing"
+      },
+      {
+        "name": "AWS CodeBuild"
+      },
+      {
+        "name": "Cancer Epidemiology"
+      },
+      {
+        "name": "Folders"
+      },
+      {
+        "name": "Plotly.js"
+      },
+      {
+        "name": "Technology Trends"
+      },
+      {
+        "name": "Software Development"
+      },
+      {
+        "name": "Price Forecasting"
+      },
+      {
+        "name": "Data Science",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional ",
+          " Oracle Cloud Infrastructure 2025 Certified Generative AI Professional"
+        ]
+      },
+      {
+        "name": "Pandas (Software)",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "Seaborn",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "Django",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "python",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "Matplotlib",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "NumPy",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "Scikit-Learn",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "Deep Learning",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "Computer Vision",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "OpenCV",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "XGBoost",
+        "positions": [
+          "Oracle Cloud Infrastructure 2025 Certified Data Science Professional "
+        ]
+      },
+      {
+        "name": "Python (Programming Language)",
+        "positions": [
+          "Contributor at GirlScript Summer of Code"
+        ]
+      },
+      {
+        "name": "Oracle Database"
+      }
+    ],
+    "publications": [],
+    "courses": [
+      {
+        "title": "Oracle Cloud Infrastructure 2025 Data Science Professional",
+        "number": null,
+        "associatedWith": null,
+        "associatedWithLink": null
+      }
+    ],
+    "patents": [],
+    "honorsAndAwards": [
+      {
+        "title": "Oracle Certified Data Science Professional 2025",
+        "issuedBy": "Senior Vice President",
+        "issuedAt": "Aug 2025",
+        "description": null,
+        "associatedWith": null,
+        "associatedWithLink": null
+      }
+    ],
+    "languages": [
+      {
+        "name": "English",
+        "proficiency": "Professional working proficiency"
+      },
+      {
+        "name": "Hindi",
+        "proficiency": "Full professional proficiency"
+      },
+      {
+        "name": "Marathi",
+        "proficiency": "Full professional proficiency"
+      }
+    ],
+    "organizations": [],
+    "causes": [],
+    "featured": {
+      "images": [],
+      "link": null,
+      "title": null,
+      "subtitle": null,
+      "slides": [
+        {
+          "title": "WebWale - Web Design and Development Agency",
+          "subtitle": "webwale.web.app",
+          "description": null,
+          "url": "https://www.linkedin.com/feed/update/urn:li:activity:7458131148280557568?updateEntityUrn=urn%3Ali%3Afs_feedUpdate%3A%28V2%2Curn%3Ali%3Aactivity%3A7458131148280557568%29",
+          "image": {
+            "url": null
+          }
+        },
+        {
+          "title": null,
+          "subtitle": null,
+          "description": null,
+          "url": "https://www.linkedin.com/feed/update/urn:li:activity:7407476283871424513?updateEntityUrn=urn%3Ali%3Afs_feedUpdate%3A%28V2%2Curn%3Ali%3Aactivity%3A7407476283871424513%29",
+          "image": {
+            "url": "https://media.licdn.com/dms/image/v2/D4D22AQGtFIEgxhb1Kw/feedshare-image-high-res/B4DZsykbDmH8Aw-/0/1766079969101?e=1798070400&v=beta&t=6TszfW8pF6YJjd-ckuobBJwcc_GiNp_vxVjj2tPbug4"
+          }
+        },
+        {
+          "title": null,
+          "subtitle": null,
+          "description": null,
+          "url": "https://www.linkedin.com/feed/update/urn:li:activity:7406332154747584512?updateEntityUrn=urn%3Ali%3Afs_feedUpdate%3A%28V2%2Curn%3Ali%3Aactivity%3A7406332154747584512%29",
+          "image": {
+            "url": "https://media.licdn.com/dms/image/v2/D4D22AQGGMpLwsHrc1g/feedshare-image-high-res/B4DZsiT1wsKYAo-/0/1765807185792?e=1798070400&v=beta&t=AjXdQrXHpaTpNvdCxuSX501p-WH9HjA5WmvwseVYIXo"
+          }
+        },
+        {
+          "title": null,
+          "subtitle": null,
+          "description": null,
+          "url": "https://www.linkedin.com/feed/update/urn:li:activity:7361707659403706369?updateEntityUrn=urn%3Ali%3Afs_feedUpdate%3A%28V2%2Curn%3Ali%3Aactivity%3A7361707659403706369%29",
+          "image": {
+            "url": "https://media.licdn.com/dms/image/v2/D4D22AQFQSD4iwPba7g/feedshare-image-high-res/B4DZioKGwlHYAs-/0/1755167879016?e=1798070400&v=beta&t=OvjyIUTUcqtjN1ReBMN7Dj9NW3_DeSFKP5EippO6W-A"
+          }
+        }
+      ]
+    },
+    "composeOptionType": "UPSELL",
+    "moreProfiles": [
+      {
+        "id": "ACoAAFMXleYB39qQOjq-_iqapzIG5t8x1ZgjK9Q",
+        "firstName": "Vaishnavi",
+        "lastName": "Huse",
+        "position": "At  SPPU , Pune  • Computer Eng student | Google Gemini Student Ambassador 2026 | Machine Learning ",
+        "publicIdentifier": "vaishnavi-huse-6b2a4832a",
+        "linkedinUrl": "https://www.linkedin.com/in/vaishnavi-huse-6b2a4832a"
+      },
+      {
+        "id": "ACoAAFMkTOUBvmehur8VeQU_fRG2oyUACLxwkUQ",
+        "firstName": "Atharva",
+        "lastName": "pawar",
+        "position": "AI & Data Science Student | Machine Learning | Cloud Computing \n| Python · SQL | 3x Hackathon Participant | SPPU Pune",
+        "publicIdentifier": "atharva-pawar-97118a32b",
+        "linkedinUrl": "https://www.linkedin.com/in/atharva-pawar-97118a32b"
+      },
+      {
+        "id": "ACoAAEwEdrwBCaXQfst7TTCadUDAMik7f-WQPlg",
+        "firstName": "Durgesh",
+        "lastName": "Mahajan",
+        "position": "Technical Product Manager & Founder |  Full-Stack Android & Web Developer | Google Student Ambassador 2026 | Sophomore CSE @ GSMCOE & Data Science @ IIT Madras",
+        "publicIdentifier": "durgesh-mahajan-1381482b7",
+        "linkedinUrl": "https://www.linkedin.com/in/durgesh-mahajan-1381482b7"
+      },
+      {
+        "id": "ACoAAFRshAABC-uGNLMkxKNXdApps8tuXuIr4yc",
+        "firstName": "Tushar",
+        "lastName": "Sonawane",
+        "position": "Full Stack Developer | Open Source Contributor | Google Gemini Student Ambassador | CS (AI & DS) ‘28 | DSA (Java)",
+        "publicIdentifier": "tushar-sonawane-800422336",
+        "linkedinUrl": "https://www.linkedin.com/in/tushar-sonawane-800422336"
+      },
+      {
+        "id": "ACoAAF-n3PwB5C4d_mjAeODt88D6kXyUxo8WjV8",
+        "firstName": "Shrawani",
+        "lastName": "Shendkar",
+        "position": "Marketing Manager at TST Global",
+        "publicIdentifier": "shrawani-shendkar-a78558389",
+        "linkedinUrl": "https://www.linkedin.com/in/shrawani-shendkar-a78558389"
+      },
+      {
+        "id": "ACoAAEaULaoBf788lUwc-1SLITaiJ6v_WC6fFio",
+        "firstName": "Abhishek",
+        "lastName": "Gawali",
+        "position": "BE Student | Aspiring Electronics & Telecommunication Engineer | Embedded Systems | VLSI ",
+        "publicIdentifier": "abhishek-gawali-",
+        "linkedinUrl": "https://www.linkedin.com/in/abhishek-gawali-"
+      },
+      {
+        "id": "ACoAAFyNC9kBqQyH53JGfjyP1yipQswFtm4jMxA",
+        "firstName": "Amruta",
+        "lastName": "Yeole",
+        "position": "CS Undergrad Student ",
+        "publicIdentifier": "amruta-yeole-875018374",
+        "linkedinUrl": "https://www.linkedin.com/in/amruta-yeole-875018374"
+      },
+      {
+        "id": "ACoAAF3mOdoBkDazPBEW2x_UJxHAYqpaUvdxxAw",
+        "firstName": "Omkar",
+        "lastName": "Bhavale",
+        "position": "Student at Savitribai Phule Pune University (SPPU) 🎓\nPassionate about learning, skill development, and personal growth.\nOpen to internships, projects, and new opportunities.",
+        "publicIdentifier": "omkar-bhavale-b8a70737b",
+        "linkedinUrl": "https://www.linkedin.com/in/omkar-bhavale-b8a70737b"
+      },
+      {
+        "id": "ACoAAFakYVYBTP6ynelFeybSeuFncL_s-B2z-Bc",
+        "firstName": "Pratik ",
+        "lastName": "Chougule ",
+        "position": "Student at SPPU",
+        "publicIdentifier": "pratik-chougule-55a98b346",
+        "linkedinUrl": "https://www.linkedin.com/in/pratik-chougule-55a98b346"
+      },
+      {
+        "id": "ACoAAFRaSGsBwu4TK7ELfCeZVPWmjPD6H3j0kYo",
+        "firstName": "Chinmay",
+        "lastName": "Munj",
+        "position": "Artificial Intelligence & Data Science Undergraduate | #7 NSoC’26 | #20 PA ECSoC’26 | Open Source Contributor | AI & ML Enthusiastic",
+        "publicIdentifier": "chinmay-munj-20bb47335",
+        "linkedinUrl": "https://www.linkedin.com/in/chinmay-munj-20bb47335"
+      },
+      {
+        "id": "ACoAAAQFT6kBaQ4nsV89uaBc4j2i-R9Jc7x3OIA",
+        "firstName": "Novuyo",
+        "lastName": "N.T Bobo",
+        "position": "ICT User Experience and Security Awareness Expert and Data Protection Officer",
+        "publicIdentifier": "novuyo-n-t-bobo-6b57111a",
+        "linkedinUrl": "https://www.linkedin.com/in/novuyo-n-t-bobo-6b57111a"
+      },
+      {
+        "id": "ACoAADrGPLkBBmjfklRB_4-_vtrOtI6FdCLd_Ko",
+        "firstName": "Alberto",
+        "lastName": "Paulo",
+        "position": "PUBLIC HEALTH SPECIALIST | Epidemic Response | Vaccination Programs | Healthcare Supply Chain | Health and Environment | WASH | Health promotion",
+        "publicIdentifier": "alberto-paulo",
+        "linkedinUrl": "https://www.linkedin.com/in/alberto-paulo"
+      },
+      {
+        "id": "ACoAAHDIf4sBX5f4K7C8NMvpqDN9tixw4ofkc48",
+        "firstName": "Tatenda",
+        "lastName": "Matheza",
+        "position": "Senior Intelligence Officer at CIO Zimbabwe",
+        "publicIdentifier": "tatenda-matheza-28b834449",
+        "linkedinUrl": "https://www.linkedin.com/in/tatenda-matheza-28b834449"
+      },
+      {
+        "id": "ACoAABsW3kABvUkq0pi9yfOqVlbjUjQAQMYAhQk",
+        "firstName": "Johanna",
+        "lastName": "Situde",
+        "position": "Commissioner at Namibian Police",
+        "publicIdentifier": "johanna-situde-368257108",
+        "linkedinUrl": "https://www.linkedin.com/in/johanna-situde-368257108"
+      },
+      {
+        "id": "ACoAADOKpp4BPDh9dU8u0LZpH25HnF8TRVpsKDM",
+        "firstName": "Happyson",
+        "lastName": "Chikohora",
+        "position": "CISSP | CDPO | CompTIA Security Plus | CC",
+        "publicIdentifier": "happyson-chikohora-426717201",
+        "linkedinUrl": "https://www.linkedin.com/in/happyson-chikohora-426717201"
+      }
+    ],
+    "sectionTotals": {
+      "experience": 1,
+      "education": 2,
+      "certifications": 5,
+      "receivedRecommendations": 0,
+      "givenRecommendations": 0,
+      "skills": 57,
+      "courses": 1,
+      "languages": 3,
+      "projects": 1,
+      "volunteering": 0,
+      "publications": 0,
+      "patents": 0,
+      "organizations": 0,
+      "honorsAndAwards": 1,
+      "causes": 0
+    },
+    "openToWorkCard": {
+      "visibility": "Everyone on LinkedIn",
+      "locations": [
+        "Pune District"
+      ],
+      "moreLocations": 1,
+      "workplaceTypes": [
+        "On-site",
+        "Remote",
+        "Hybrid"
+      ],
+      "detailsUrl": "https://www.linkedin.com/in/yashodeep-hundiwale-609029280/opportunities/job-opportunities/details?profileUrn=urn%3Ali%3Afs_normalized_profile%3AACoAAERY4ikB8MsswFc9scAUJ2VqZo9GtJPKB3s&trk=opento_nprofile_details",
+      "description": "Pune District +1 more | On-site · Remote · Hybrid"
+    },
+    "connectedApps": [],
+    "givenRecommendations": [],
+    "interests": [
+      {
+        "interestName": "Top Voices",
+        "elements": [
+          {
+            "title": "Vineeta Singh",
+            "subtitle": "CEO at SUGAR Cosmetics",
+            "link": "https://www.linkedin.com/in/vineetasingh",
+            "caption": "1,665,843 followers",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/D4D03AQFmnI-8B-Ru7Q/profile-displayphoto-shrink_800_800/profile-displayphoto-shrink_800_800/0/1730294133952?e=1798070400&v=beta&t=yIFcjgQOsy7iiv8RiQW9Opy23BcV2sy_GIc8JpHEzZs"
+            }
+          },
+          {
+            "title": "Yann LeCun",
+            "subtitle": "Founder/Chair, AMI Labs - Prof, NYU - Partner, 224 Ventures",
+            "link": "https://www.linkedin.com/in/yann-lecun",
+            "caption": "1,380,727 followers",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/C4D03AQHBLoV7GRUP2w/profile-displayphoto-shrink_800_800/profile-displayphoto-shrink_800_800/0/1642552032280?e=1798070400&v=beta&t=_oT2DmxPlXEj5coJ7Ibjx2Dv6c8JJxUyvnwS1OK4Nro"
+            }
+          }
+        ]
+      },
+      {
+        "interestName": "Companies",
+        "elements": [
+          {
+            "title": "WarnerMedia",
+            "subtitle": null,
+            "link": "https://www.linkedin.com/company/1000/",
+            "caption": "671,251 followers",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/C4D0BAQH5ZvmJjm2WVQ/company-logo_400_400/company-logo_400_400/0/1644442783787/warnermedia_logo?e=1798070400&v=beta&t=lXTIp6dOSXbx3QvhplGybFenqCUW5WBx5g14lZl2XsA"
+            }
+          },
+          {
+            "title": "IBM",
+            "subtitle": null,
+            "link": "https://www.linkedin.com/company/1009/",
+            "caption": "20,339,381 followers",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/D560BAQGiz5ecgpCtkA/company-logo_400_400/company-logo_400_400/0/1688684715866/ibm_logo?e=1798070400&v=beta&t=vObR6baSLbVwkfGKAc0SqsozfMd6WQbMbXZkBBD9puw"
+            }
+          }
+        ]
+      },
+      {
+        "interestName": "Groups",
+        "elements": [
+          {
+            "title": "SOFTWARE JOBS JAPAN CHINA & ASIA PACIFIC",
+            "subtitle": null,
+            "link": "https://www.linkedin.com/groups/77559",
+            "caption": "16,479 members",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/C5107AQFm0npMUhumyQ/group-logo_image-shrink_92x92/group-logo_image-shrink_92x92/0/1631399912968?e=1797343200&v=beta&t=I8JUB1GwhQqcwDZBWi896MCvFnjHPEoKVrMegH7DUVY"
+            }
+          },
+          {
+            "title": "Fresher Job Opportunities - Fresh Graduate Jobs - Entry-Level Jobs - OPT/CPT/L2/H4 EAD Jobs in USA",
+            "subtitle": null,
+            "link": "https://www.linkedin.com/groups/10466905",
+            "caption": "6,991 members",
+            "image": {
+              "url": null
+            }
+          }
+        ]
+      },
+      {
+        "interestName": "Newsletters",
+        "elements": [
+          {
+            "title": "MBT Newsletter",
+            "subtitle": "A monthly roundup of MBT’s key highlights, milestones and achievements from around the world.",
+            "link": "https://www.linkedin.com/newsletters/7535600203496878080",
+            "caption": "Published monthly",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/D4E12AQEVP9XMRDAEdQ/series-logo_image-shrink_300_300/B4EaJPUcMCHgAQ-/0/1796627088408?e=1798070400&v=beta&t=qF9TnrxY66KE_4S7yY7RGdA8j4mHdeY3NG7-M84WPw0"
+            }
+          },
+          {
+            "title": "Unlocking Potential",
+            "subtitle": "Practical perspectives on building businesses, developing leaders and making better decisions, drawn from three decades ",
+            "link": "https://www.linkedin.com/newsletters/7522966619640492033",
+            "caption": "Published biweekly",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/D5612AQGUU7xnotJ4tw/series-logo_image-shrink_300_300/B56aGb0NBNLAAM-/0/1793615516067?e=1798070400&v=beta&t=kmG7iUy9dK9bC0Rj8QUHfc0F2fnzbx8ePwc-M6a33n4"
+            }
+          }
+        ]
+      },
+      {
+        "interestName": "Schools",
+        "elements": [
+          {
+            "title": "Indian Institute of Science Education and Research (IISER), Pune",
+            "subtitle": null,
+            "link": "https://www.linkedin.com/school/327909/",
+            "caption": "125,229 followers",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/C4D0BAQHAhuM3tEbIVA/company-logo_400_400/company-logo_400_400/0/1631307990406?e=1798070400&v=beta&t=bq8hcrS4paoBq2PCIaFzNc4JACPYoEJ6oHE44B5MyNI"
+            }
+          },
+          {
+            "title": "Bharati Vidyapeeth University College Of Engineering, Pune",
+            "subtitle": null,
+            "link": "https://www.linkedin.com/school/15139557/",
+            "caption": "12,852 followers",
+            "image": {
+              "url": "https://media.licdn.com/dms/image/v2/D4D0BAQHBwfCv4gK5yA/company-logo_400_400/B4DZqRNVHpJEAY-/0/1763372782515/bvpcoe_logo?e=1798070400&v=beta&t=57V7bIouVzLjRXJr_CH7YBNBdulQGFGklYivh7yLsog"
+            }
+          }
+        ]
+      }
+    ],
+    "originalQuery": {
+      "query": "https://www.linkedin.com/in/yashodeep-hundiwale-609029280/"
+    }
+  }
+]

@@ -54,6 +54,7 @@ export default function Editor() {
           projects: profile.projects || [],
           certifications: profile.certifications || [],
           achievements: profile.achievements || [],
+          featured_posts: profile.featured_posts || [],
           skills: profile.skills || [],
           languages: profile.languages || [],
         })
@@ -134,7 +135,8 @@ export default function Editor() {
         professional_summary: resume.professional_summary,
         experience: resume.experience, education: resume.education,
         projects: resume.projects, certifications: resume.certifications,
-        achievements: resume.achievements, skills: resume.skills, languages: resume.languages,
+        achievements: resume.achievements, featured_posts: resume.featured_posts,
+        skills: resume.skills, languages: resume.languages,
       })
       markClean()
       toast.success('Profile saved')

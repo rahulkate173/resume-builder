@@ -104,6 +104,14 @@ class Settings(BaseSettings):
     github_oauth_repo_scope: str = "repo"
     github_oauth_state_ttl_seconds: int = 600
 
+    # ── Apify / LinkedIn Scraper ──────────────────────────────────────────
+    apify_token: Optional[str] = None
+    apify_api_token: Optional[str] = None
+    apify_linkedin_actor_id: str = "LpVuK3Zozwuipa5bp"
+    apify_linkedin_mode: str = "Profile details no email ($4 per 1k)"
+    apify_linkedin_timeout_secs: int = 180
+    linkedin_scraper_cache_ttl_seconds: int = 1800
+
     # ── Google (OAuth 2.0 Sign-In / Sign-Up) ──────────────────────────────
     google_client_id: Optional[str] = None
     google_client_secret: Optional[str] = None
@@ -270,6 +278,17 @@ class Settings(BaseSettings):
             (self.google_client_id or "").strip()
             and (self.google_client_secret or "").strip()
         )
+
+    @property
+    def effective_apify_token(self) -> Optional[str]:
+        token = (self.apify_token or self.apify_api_token or "").strip()
+        if not token or token == "your_apify_api_token_here":
+            return None
+        return token
+
+    @property
+    def has_apify(self) -> bool:
+        return bool(self.effective_apify_token)
 
     @property
     def has_supermemory(self) -> bool:
