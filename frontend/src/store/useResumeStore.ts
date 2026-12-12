@@ -11,6 +11,7 @@ export type ProjectEntry = {
 }
 export type CertificationEntry = { name: string; issuer: string; date: string; link: string }
 export type AchievementEntry   = { title: string; description: string }
+export type FeaturedPostEntry  = { title: string; subtitle: string; description: string; url: string }
 export type CustomLink = { label: string; url: string }
 
 export interface ResumeData {
@@ -32,6 +33,7 @@ export interface ResumeData {
   projects: ProjectEntry[]
   certifications: CertificationEntry[]
   achievements: AchievementEntry[]
+  featured_posts: FeaturedPostEntry[]
   skills: string[]
   languages: string[]
   // Generated
@@ -53,7 +55,7 @@ export const defaultResumeData: ResumeData = {
   custom_links: [],
   professional_summary: '',
   experience: [], education: [], projects: [],
-  certifications: [], achievements: [],
+  certifications: [], achievements: [], featured_posts: [],
   skills: [], languages: [],
   latex_output: '', verified: false,
   verification_score: 0, ats_score: 0, jd_match_score: 0, has_pdf: false,

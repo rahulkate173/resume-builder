@@ -232,11 +232,40 @@ export const githubOAuthApi = {
 }
 
 // ── Profile ───────────────────────────────────────────────────────────────────
+export interface LinkedInSyncStatus {
+  configured: boolean
+  connected: boolean
+  linkedin: string
+  linkedin_username: string
+  synced_at: string | null
+  import_counts: Record<string, number>
+}
+
+export interface LinkedInScrapeResponse {
+  status: string
+  cached: boolean
+  applied: boolean
+  linkedin_url: string
+  linkedin_username: string
+  synced_at: string
+  counts: Record<string, number>
+  imported: Record<string, unknown>
+  profile: Record<string, unknown> | null
+}
+
 export const profileApi = {
   get: () => api.get('/profiles/me'),
   update: (data: Record<string, unknown>) => api.put('/profiles/me', data),
   githubRepos: (githubUsername: string) =>
     api.post('/profiles/github/repos', { github_username: githubUsername }),
+  linkedinStatus: () => api.get<LinkedInSyncStatus>('/profiles/linkedin/status'),
+  linkedinScrape: (payload: {
+    linkedin_url: string
+    apply?: boolean
+    merge?: boolean
+    force_refresh?: boolean
+  }) => api.post<LinkedInScrapeResponse>('/profiles/linkedin/scrape', payload, { timeout: 210_000 }),
+  linkedinDisconnect: () => api.delete('/profiles/linkedin/connection'),
   parseResume: (file: File, apply = false, useGroq = false) => {
     const form = new FormData()
     form.append('file', file)

@@ -18,6 +18,12 @@ from app.core.security import get_current_user
 from app.models.profile import ProfileUpdateRequest, UserProfile
 from app.services.github_oauth_service import GitHubOAuthError
 from app.services.github_sync_service import sync_user_github_repositories
+from app.services.linkedin_scraper_service import (
+    LinkedInScraperError,
+    is_linkedin_scraper_configured,
+    merge_linkedin_data_into_profile,
+    scrape_linkedin_profile_for_resume,
+)
 from app.services.resume_parser_service import (
     extract_pdf_text_and_links,
     parse_resume_text_to_profile,
@@ -38,6 +44,13 @@ class GitHubSyncRequest(BaseModel):
     include_private: bool = True
     include_forks: bool = False
     repo_full_names: Optional[list[str]] = None
+
+
+class LinkedInScrapeRequest(BaseModel):
+    linkedin_url: str = Field(..., min_length=10, max_length=500)
+    apply: bool = True
+    merge: bool = True
+    force_refresh: bool = False
 
 
 @router.get("/me")
@@ -125,6 +138,100 @@ async def sync_github_repositories(
             status_code=exc.status_code,
             detail={"code": exc.code, "message": exc.message},
         ) from exc
+
+
+@router.get("/linkedin/status")
+async def get_linkedin_connection_status(current_user: dict = Depends(get_current_user)):
+    """Return whether LinkedIn scraping is configured and the user's sync state."""
+    db = get_db()
+    profile = await db.profiles.find_one({"user_id": current_user["sub"]}) or {}
+    linkedin_url = (profile.get("linkedin") or "").strip()
+    linkedin_username = (profile.get("linkedin_username") or "").strip()
+    synced_at = profile.get("linkedin_synced_at")
+    return {
+        "configured": is_linkedin_scraper_configured(),
+        "connected": bool(synced_at and (linkedin_url or linkedin_username)),
+        "linkedin": linkedin_url,
+        "linkedin_username": linkedin_username,
+        "synced_at": synced_at,
+        "import_counts": profile.get("linkedin_import_counts") or {},
+    }
+
+
+@router.post("/linkedin/scrape")
+async def scrape_and_import_linkedin_profile(
+    body: LinkedInScrapeRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Scrape a single LinkedIn profile URL using `linkedin_scraper`, extract only
+    resume-relevant fields, and optionally merge/save them into the user's profile.
+    """
+    try:
+        normalized_url, imported, cached, scraped_at = await scrape_linkedin_profile_for_resume(
+            body.linkedin_url,
+            force_refresh=body.force_refresh,
+        )
+    except LinkedInScraperError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": exc.message},
+        ) from exc
+
+    db = get_db()
+    existing = await db.profiles.find_one({"user_id": current_user["sub"]})
+    merged_update, counts = merge_linkedin_data_into_profile(
+        existing, imported, merge=body.merge
+    )
+
+    saved_profile = None
+    if body.apply:
+        profile_update = {
+            **merged_update,
+            "user_id": current_user["sub"],
+            "linkedin_synced_at": scraped_at,
+            "linkedin_import_counts": counts,
+            "updated_at": datetime.utcnow(),
+        }
+        result = await db.profiles.update_one(
+            {"user_id": current_user["sub"]},
+            {"$set": profile_update},
+            upsert=True,
+        )
+        if not result.acknowledged:
+            raise HTTPException(status_code=500, detail="Failed to save LinkedIn profile data.")
+        saved_profile = await db.profiles.find_one({"user_id": current_user["sub"]})
+        if saved_profile:
+            saved_profile.pop("_id", None)
+
+    return {
+        "status": "success",
+        "cached": cached,
+        "applied": body.apply,
+        "linkedin_url": normalized_url,
+        "linkedin_username": imported["linkedin_username"],
+        "synced_at": scraped_at,
+        "counts": counts,
+        "imported": imported,
+        "profile": saved_profile,
+    }
+
+
+@router.delete("/linkedin/connection")
+async def disconnect_linkedin_sync(current_user: dict = Depends(get_current_user)):
+    """Clear LinkedIn sync status without deleting edited resume sections."""
+    db = get_db()
+    await db.profiles.update_one(
+        {"user_id": current_user["sub"]},
+        {
+            "$set": {
+                "linkedin_synced_at": None,
+                "linkedin_import_counts": {},
+                "updated_at": datetime.utcnow(),
+            }
+        },
+    )
+    return {"disconnected": True, "message": "LinkedIn connection cleared."}
 
 
 @router.put("/me")
