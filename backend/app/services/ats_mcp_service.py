@@ -17,6 +17,7 @@ import tempfile
 from typing import Any, Optional
 
 from app.agents.fallback import fallback_ats_audit, fallback_parse_jd
+from app.core.langsmith import traceable
 
 ATS_SCORE_THRESHOLD = 80
 SIMILARITY_SCORE_THRESHOLD = 75
@@ -212,6 +213,7 @@ def _deterministic_fallback_eval(
     }
 
 
+@traceable(name="ats_engine_mcp_evaluate", run_type="tool")
 async def evaluate_resume_with_ats_mcp(
     *,
     pdf_bytes: Optional[bytes],

@@ -18,6 +18,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.langsmith import configure_langsmith_env, traceable
 from app.services.github_oauth_service import (
     GITHUB_API_BASE,
     GitHubOAuthError,
@@ -163,6 +164,7 @@ def _deterministic_distill_repo(
     return summary, skills
 
 
+@traceable(name="groq_repo_distiller", run_type="chain")
 async def distill_repo_brief_with_groq(
     *,
     user_id: str,
@@ -214,6 +216,7 @@ async def distill_repo_brief_with_groq(
         try:
             from langchain_groq import ChatGroq
 
+            configure_langsmith_env(settings)
             llm = ChatGroq(
                 api_key=api_key,
                 model=model_name,
@@ -223,8 +226,14 @@ async def distill_repo_brief_with_groq(
                 timeout=timeout,
                 max_retries=1,
             )
+            repo_name = str(repo.get("full_name") or repo.get("name") or "")
             msg = await llm.ainvoke(
-                [SystemMessage(content=_DISTILL_SYSTEM), HumanMessage(content=user_prompt)]
+                [SystemMessage(content=_DISTILL_SYSTEM), HumanMessage(content=user_prompt)],
+                config={
+                    "run_name": "groq:repo_distiller",
+                    "tags": ["groq", "repo_distiller"],
+                    "metadata": {"user_id": user_id, "repo": repo_name, "model": model_name},
+                },
             )
             raw_text = str(getattr(msg, "content", "") or "")
             raw_text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE)
@@ -287,19 +296,22 @@ async def _fetch_repo_artifacts(
     return languages, manifest_name, manifest_text, has_manifest, readme_text, has_readme
 
 
+@traceable(name="github_sync_worker", run_type="chain")
 async def sync_user_github_repositories(
     user_id: str,
     *,
     include_private: bool = True,
     include_forks: bool = False,
+    repo_full_names: Optional[list[str]] = None,
     client_cls: Any = None,
     supermemory_client_cls: Any = None,
 ) -> dict[str, Any]:
     """
-    Paginate all user-owned GitHub repositories (`type=owner`), apply the noise gate
-    and `pushed_at` delta check, distill 4-sentence briefs via Groq (with deterministic
-    fallback), cache briefs in MongoDB `profiles`, and upsert into Supermemory.
+    Paginate all user-owned GitHub repositories (`type=owner`) — or filter to `repo_full_names`
+    (selected repos) — apply the noise gate and `pushed_at` delta check, process them one by one
+    via Groq distiller into 4-sentence briefs, cache in MongoDB `profiles`, and upsert into Supermemory.
     """
+    configure_langsmith_env(get_settings())
     async with use_user_github_context(user_id) as gh_ctx, use_user_supermemory_context(user_id):
         token = gh_ctx.access_token
         if not token:
@@ -360,9 +372,17 @@ async def sync_user_github_repositories(
                 skipped_no_artifacts = 0
                 now_iso = datetime.now(timezone.utc).isoformat()
 
+                selected_filter = (
+                    {name.strip().lower() for name in repo_full_names if isinstance(name, str) and name.strip()}
+                    if repo_full_names
+                    else None
+                )
+
                 for repo in discovered_repos:
                     full_name = str(repo.get("full_name") or "").strip()
                     if not full_name:
+                        continue
+                    if selected_filter is not None and full_name.lower() not in selected_filter:
                         continue
                     if not include_private and repo.get("private"):
                         skipped_noise += 1
@@ -483,6 +503,32 @@ async def sync_user_github_repositories(
             "skipped_no_artifacts": skipped_no_artifacts,
             "repositories": ordered_briefs,
         }
+
+
+async def sync_selected_repos_to_memory(
+    user_id: str,
+    selected_repos: list[dict[str, Any]],
+    *,
+    client_cls: Any = None,
+    supermemory_client_cls: Any = None,
+) -> dict[str, Any]:
+    """
+    Backend worker helper: process selected repos one by one using the Groq distiller
+    model and insert their compressed summaries into per-user Supermemory.
+    """
+    full_names = [
+        str(r.get("full_name") or r.get("name") or "").strip()
+        for r in (selected_repos or [])
+        if isinstance(r, dict) and (r.get("full_name") or r.get("name"))
+    ]
+    return await sync_user_github_repositories(
+        user_id,
+        include_private=True,
+        include_forks=False,
+        repo_full_names=full_names or None,
+        client_cls=client_cls,
+        supermemory_client_cls=supermemory_client_cls,
+    )
 
 
 async def run_background_github_sync(user_id: str) -> None:

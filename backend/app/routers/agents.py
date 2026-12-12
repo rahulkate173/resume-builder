@@ -234,4 +234,8 @@ async def get_model_status(current_user: dict = Depends(get_current_user)):
             "available": settings.has_groq,
             "description": "Small agent that structures parsed PDF data into the profile model; falls back to deterministic parsing.",
         },
+        "langsmith": {
+            "enabled": bool(getattr(settings, "has_langsmith", False)),
+            "project": getattr(settings, "langsmith_project", "resume-builder"),
+        },
     }

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import asyncio
 from contextvars import ContextVar
+import inspect
 import time
-from typing import Optional
+from typing import Any, Optional
 
 from app.core.config import get_settings
+from app.core.langsmith import configure_langsmith_env
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
     GroqKeyBlockedError,
     classify_gemini_error,
     extract_token_usage,
+    get_active_agent_name,
     get_active_gemini_context,
     get_active_groq_context,
     get_effective_gemini_api_key,
@@ -79,6 +82,23 @@ def build_chat_model(
     )
 
 
+def _supports_config_kwarg(model: Any) -> bool:
+    try:
+        sig = inspect.signature(model.ainvoke)
+    except (TypeError, ValueError):
+        return True
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == "config":
+            return True
+    return False
+
+
+async def _ainvoke_model(model: Any, messages: list[Any], run_config: dict[str, Any]) -> Any:
+    if _supports_config_kwarg(model):
+        return await model.ainvoke(messages, config=run_config)
+    return await model.ainvoke(messages)
+
+
 async def invoke_chat(
     system_prompt: str,
     user_prompt: str,
@@ -101,6 +121,7 @@ async def invoke_chat(
         )
 
     settings = get_settings()
+    configure_langsmith_env(settings)
     models = _candidate_models()
     max_primary_trials = max(1, int(getattr(settings, "gemini_max_retries", 2)))
     base_delay = max(0.0, float(getattr(settings, "gemini_retry_base_delay_seconds", 1.5)))
@@ -108,6 +129,7 @@ async def invoke_chat(
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
     ]
+    effective_agent = agent_name or get_active_agent_name() or "gemini_chat"
 
     started = time.monotonic()
     last_exc: Optional[Exception] = None
@@ -120,10 +142,20 @@ async def invoke_chat(
             for attempt in range(1, trials + 1):
                 last_model = candidate_model
                 try:
-                    response = await build_chat_model(
+                    run_config = {
+                        "run_name": f"gemini:{effective_agent}",
+                        "tags": ["gemini", effective_agent],
+                        "metadata": {
+                            "agent": effective_agent,
+                            "model": candidate_model,
+                            "attempt": attempt,
+                        },
+                    }
+                    chat_model = build_chat_model(
                         temperature=temperature,
                         max_tokens=max_tokens,
-                    ).ainvoke(messages)
+                    )
+                    response = await _ainvoke_model(chat_model, messages, run_config)
 
                     latency_ms = int((time.monotonic() - started) * 1000)
                     if isinstance(response.content, str):
@@ -280,10 +312,12 @@ async def invoke_groq_chat(
         )
 
     settings = get_settings()
+    configure_langsmith_env(settings)
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
     ]
+    effective_agent = agent_name or get_active_agent_name() or "groq_chat"
 
     started = time.monotonic()
     last_exc: Optional[Exception] = None
@@ -291,11 +325,22 @@ async def invoke_groq_chat(
     try:
         for attempt in range(1, 3):
             try:
-                response = await build_groq_chat_model(
+                active_model = (ctx.model if ctx and ctx.model else None) or get_active_groq_model()
+                run_config = {
+                    "run_name": f"groq:{effective_agent}",
+                    "tags": ["groq", effective_agent],
+                    "metadata": {
+                        "agent": effective_agent,
+                        "model": active_model,
+                        "attempt": attempt,
+                    },
+                }
+                groq_model = build_groq_chat_model(
                     temperature=temperature,
                     max_tokens=max_tokens,
                     model=ctx.model if ctx else None,
-                ).ainvoke(messages)
+                )
+                response = await _ainvoke_model(groq_model, messages, run_config)
 
                 latency_ms = int((time.monotonic() - started) * 1000)
                 if isinstance(response.content, str):

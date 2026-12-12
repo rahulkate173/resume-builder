@@ -37,6 +37,7 @@ class GitHubReposRequest(BaseModel):
 class GitHubSyncRequest(BaseModel):
     include_private: bool = True
     include_forks: bool = False
+    repo_full_names: Optional[list[str]] = None
 
 
 @router.get("/me")
@@ -117,6 +118,7 @@ async def sync_github_repositories(
             current_user["sub"],
             include_private=req.include_private,
             include_forks=req.include_forks,
+            repo_full_names=req.repo_full_names,
         )
     except GitHubOAuthError as exc:
         raise HTTPException(
