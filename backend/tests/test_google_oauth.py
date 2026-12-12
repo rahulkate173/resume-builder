@@ -39,6 +39,12 @@ def _reset_settings_cache():
 
 @pytest.mark.asyncio
 async def test_google_oauth_config_and_redirect_validation(client, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "")
+    monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "")
+    from app.core.config import get_settings
+
+    get_settings.cache_clear()
+
     cfg_disabled = await client.get("/api/v1/auth/google/config")
     assert cfg_disabled.status_code == 200
     assert cfg_disabled.json()["enabled"] is False
