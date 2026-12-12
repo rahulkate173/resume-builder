@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import { authApi } from '@/api/client'
 import AuthShell from '@/components/auth/AuthShell'
 import GitHubSignInButton from '@/components/auth/GitHubSignInButton'
+import GoogleSignInButton from '@/components/auth/GoogleSignInButton'
 import { useAuthStore } from '@/store/useAuthStore'
 
 const requirements = [
@@ -144,7 +145,10 @@ export default function Register() {
           </div>
         </div>
 
-        <GitHubSignInButton />
+        <div className="space-y-3">
+          <GoogleSignInButton />
+          <GitHubSignInButton />
+        </div>
       </form>
     </AuthShell>
   )
