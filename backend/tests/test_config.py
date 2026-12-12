@@ -81,3 +81,10 @@ def test_groq_base_url_strips_openai_v1_suffix_and_defaults_model():
     )
     assert settings.groq_base_url == "https://api.groq.com"
     assert settings.groq_agent_model == "qwen/qwen3.8-27b"
+
+
+def test_default_allowed_origins_include_local_and_production():
+    settings = Settings(_env_file=None, jwt_secret_key="s" * 48)
+    assert "http://localhost:5173" in settings.allowed_origins
+    assert "http://127.0.0.1:5173" in settings.allowed_origins
+    assert "https://resume-builder-rho-sooty.vercel.app" in settings.allowed_origins
