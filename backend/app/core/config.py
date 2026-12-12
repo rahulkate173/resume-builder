@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     supermemory_api_key: Optional[str] = None
     supermemory_base_url: str = "https://api.supermemory.ai"
 
+    # ── LangSmith (Agent Observability & Tracing) ─────────────────────────
+    langsmith_tracing: bool = False
+    langsmith_api_key: Optional[str] = None
+    langsmith_project: str = "resume-builder"
+    langsmith_endpoint: Optional[str] = None
+
     @field_validator("supermemory_base_url", mode="after")
     @classmethod
     def _normalize_supermemory_base_url(cls, value: str) -> str:
@@ -252,6 +258,10 @@ class Settings(BaseSettings):
     @property
     def has_supermemory(self) -> bool:
         return bool((self.supermemory_api_key or "").strip())
+
+    @property
+    def has_langsmith(self) -> bool:
+        return bool(self.langsmith_tracing and (self.langsmith_api_key or "").strip())
 
     @property
     def ai_available(self) -> bool:

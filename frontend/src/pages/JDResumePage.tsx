@@ -14,6 +14,7 @@ import {
   type JDGitHubRepoCandidate,
   type JDHITLOptions,
   type JDPrepareResponse,
+  type JDProfileExperienceCandidate,
   type JDProfileProjectCandidate,
 } from '@/api/client'
 import { RESUME_TEMPLATES } from '@/components/editor/TemplateSwitcher'
@@ -29,12 +30,12 @@ interface PipelineStep {
 }
 
 const AGENT_META: Record<string, { label: string }> = {
-  web_search: { label: 'Web Search' },
-  summary:    { label: 'Summary Agent' },
-  profile:    { label: 'Profile Agent' },
-  github:     { label: 'GitHub Repo Fetch' },
-  generate:   { label: 'Generate Agent' },
-  review:     { label: 'ATS Engine MCP Review' },
+  web_search: { label: 'Tavily Web Search' },
+  summary:    { label: 'JD Signal Extract' },
+  profile:    { label: 'Profile & Skills.md' },
+  github:     { label: 'SuperMemory & GitHub' },
+  generate:   { label: 'Gemini Main Model' },
+  review:     { label: 'Groq Verifier + MCP' },
   pdf:        { label: 'PDF Agent' },
   save:       { label: 'Save' },
   pipeline:   { label: 'Pipeline' },
@@ -88,8 +89,68 @@ export default function JDResumePage() {
   const [maxProjects, setMaxProjects]           = useState(2)
   const [selectedProfileIdx, setSelectedProfileIdx] = useState<number[]>([])
   const [selectedRepoUrls, setSelectedRepoUrls] = useState<string[]>([])
+  const [selectedExpIdx, setSelectedExpIdx]     = useState<number[]>([])
+  const [skillsText, setSkillsText]             = useState('')
+  const [humanFeedback, setHumanFeedback]       = useState('')
+  const [userPrompt, setUserPrompt]             = useState('')
+  const [pausedThreadId, setPausedThreadId]     = useState<string | null>(null)
+  const [pausedHitlPayload, setPausedHitlPayload] = useState<Record<string, unknown> | null>(null)
 
   const savedResumeId = typeof finalData?.resume_id === 'string' ? finalData.resume_id : ''
+
+  const handleStreamResult = (result: Record<string, unknown>) => {
+    if (result.type === 'hitl_required' && typeof result.thread_id === 'string') {
+      const payload = (result.hitl_payload as Record<string, unknown> | undefined) || {}
+      const plan = (payload.plan as Record<string, unknown> | undefined) || {}
+      setPausedThreadId(result.thread_id)
+      setPausedHitlPayload(payload)
+      const planSkills = Array.isArray(plan.skills) ? (plan.skills as string[]) : []
+      if (planSkills.length > 0 && !skillsText.trim()) {
+        setSkillsText(planSkills.join(', '))
+      }
+      const planExp = Array.isArray(plan.work_experience)
+        ? (plan.work_experience as JDProfileExperienceCandidate[])
+        : []
+      const planProjs = Array.isArray(plan.chosen_profile_projects)
+        ? (plan.chosen_profile_projects as JDProfileProjectCandidate[])
+        : []
+      const planRepos = Array.isArray(plan.chosen_github_repos)
+        ? (plan.chosen_github_repos as JDGitHubRepoCandidate[])
+        : []
+      setHitlData((prev) => prev || {
+        company: form.company,
+        company_url: form.companyUrl,
+        job_role: form.jobRole,
+        company_info: String(plan.company_info || verifiedCompanyInfo || ''),
+        tavily_used: true,
+        summary: String(plan.summary || ''),
+        github_username: '',
+        github_fetch_status: 'completed',
+        github_fetch_error: '',
+        github_repos: planRepos,
+        profile_projects: planProjs,
+        profile_experience: planExp,
+        profile_skills: planSkills,
+        default_max_projects: Number(plan.max_projects ?? maxProjects),
+      })
+      toast((result.message as string) || 'Human-in-the-Loop review required.')
+      return
+    }
+
+    if (result.type !== 'error' && typeof result.resume_id !== 'string') {
+      throw new Error('Resume was generated, but could not be saved. Please try again.')
+    }
+    setFinalData(result)
+    setHitlData(null)
+    setPausedThreadId(null)
+    setPausedHitlPayload(null)
+    setDone(true)
+    if (result.type === 'error') {
+      toast.error((result.message as string) || 'Pipeline failed.')
+    } else {
+      toast.success('Resume generated successfully! 🎉')
+    }
+  }
 
   const startGeneration = async (hitlOptions?: JDHITLOptions) => {
     setRunning(true)
@@ -112,7 +173,6 @@ export default function JDResumePage() {
             ? { ...received, agent: 'pipeline', status: 'failed' as const }
             : received
           setSteps((prev) => {
-            // Replace the last step from same agent if it's a progress update
             const last = prev[prev.length - 1]
             if (last && last.agent === s.agent && s.type !== 'done') {
               return [...prev.slice(0, -1), s]
@@ -125,17 +185,7 @@ export default function JDResumePage() {
         form.templateKey,
         hitlOptions,
       )
-      if (result.type !== 'error' && typeof result.resume_id !== 'string') {
-        throw new Error('Resume was generated, but could not be saved. Please try again.')
-      }
-      setFinalData(result)
-      setHitlData(null)
-      setDone(true)
-      if (result.type === 'error') {
-        toast.error((result.message as string) || 'Pipeline failed.')
-      } else {
-        toast.success('Resume generated successfully! 🎉')
-      }
+      handleStreamResult(result)
     } catch (err: unknown) {
       if ((err as Error).name !== 'AbortError') {
         const message = (err as Error).message || 'Something went wrong.'
@@ -143,6 +193,66 @@ export default function JDResumePage() {
         setSteps((prev) => prev.some((step) => step.agent === 'pipeline' && step.status === 'failed')
           ? prev
           : [...prev, { agent: 'pipeline', message, percent, status: 'failed' }])
+        setDone(true)
+        toast.error(message)
+      }
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const resumePausedHitl = async (approved: boolean) => {
+    if (!pausedThreadId || !hitlData) return
+    setRunning(true)
+    setDone(false)
+    setFinalData(null)
+
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+
+    const chosenProfileProjects = hitlData.profile_projects.filter(
+      (_, idx) => selectedProfileIdx.includes(idx)
+    )
+    const chosenGithubRepos = hitlData.github_repos.filter(
+      (repo) => selectedRepoUrls.includes(repo.url || repo.name)
+    )
+    const expList = hitlData.profile_experience || []
+    const chosenExperience = expList.filter((_, idx) => selectedExpIdx.includes(idx))
+    const parsedSkills = skillsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    try {
+      const result = await jdResumeApi.resumeHitl(
+        {
+          thread_id: pausedThreadId,
+          approved,
+          human_feedback: humanFeedback.trim(),
+          user_prompt: userPrompt.trim(),
+          template_key: form.templateKey,
+          verified_company_info: verifiedCompanyInfo.trim() || undefined,
+          selected_profile_projects: chosenProfileProjects,
+          selected_github_repos: chosenGithubRepos,
+          ...(expList.length > 0 ? { selected_experience: chosenExperience } : {}),
+          ...(parsedSkills.length > 0 ? { selected_skills: parsedSkills } : {}),
+          max_projects: maxProjects,
+        },
+        (step) => {
+          const received = step as unknown as PipelineStep
+          const s = received.type === 'error'
+            ? { ...received, agent: 'pipeline', status: 'failed' as const }
+            : received
+          setSteps((prev) => [...prev, s])
+          if (typeof s.percent === 'number') setPercent(s.percent)
+        },
+        ctrl.signal,
+      )
+      handleStreamResult(result)
+    } catch (err: unknown) {
+      if ((err as Error).name !== 'AbortError') {
+        const message = (err as Error).message || 'Failed to resume HITL pipeline.'
+        setFinalData({ type: 'error', message })
         setDone(true)
         toast.error(message)
       }
@@ -182,6 +292,12 @@ export default function JDResumePage() {
       setMaxProjects(initialMax)
       setSelectedProfileIdx(profIndices)
       setSelectedRepoUrls(repoUrls)
+      setSelectedExpIdx((data.profile_experience || []).map((_, idx) => idx))
+      setSkillsText((data.profile_skills || []).join(', '))
+      setHumanFeedback('')
+      setUserPrompt('')
+      setPausedThreadId(null)
+      setPausedHitlPayload(null)
     } catch (err: unknown) {
       toast.error(extractApiErrorMessage(err, 'Failed to fetch company info and GitHub repositories.'))
     } finally {
@@ -251,20 +367,40 @@ export default function JDResumePage() {
     setSelectedRepoUrls((prev) => [...prev, key])
   }
 
+  const toggleExperienceItem = (idx: number) => {
+    setSelectedExpIdx((prev) =>
+      prev.includes(idx) ? prev.filter((item) => item !== idx) : [...prev, idx]
+    )
+  }
+
   const handleApproveAndGenerate = async () => {
     if (!hitlData) return
+    if (pausedThreadId) {
+      await resumePausedHitl(true)
+      return
+    }
     const chosenProfileProjects: JDProfileProjectCandidate[] = hitlData.profile_projects.filter(
       (_, idx) => selectedProfileIdx.includes(idx)
     )
     const chosenGithubRepos: JDGitHubRepoCandidate[] = hitlData.github_repos.filter(
       (repo) => selectedRepoUrls.includes(repo.url || repo.name)
     )
+    const expList = hitlData.profile_experience || []
+    const chosenExperience = expList.filter((_, idx) => selectedExpIdx.includes(idx))
+    const parsedSkills = skillsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
     await startGeneration({
       ...(form.companyUrl.trim() ? { companyUrl: form.companyUrl.trim() } : {}),
       verifiedCompanyInfo: verifiedCompanyInfo.trim() || `${form.company} — ${form.jobRole}`,
       selectedProfileProjects: chosenProfileProjects,
       selectedGithubRepos: chosenGithubRepos,
+      ...(expList.length > 0 ? { selectedExperience: chosenExperience } : {}),
+      ...(parsedSkills.length > 0 ? { selectedSkills: parsedSkills } : {}),
       maxProjects,
+      ...(humanFeedback.trim() ? { humanFeedback: humanFeedback.trim() } : {}),
+      ...(userPrompt.trim() ? { userPrompt: userPrompt.trim() } : {}),
     })
   }
 
@@ -470,6 +606,16 @@ export default function JDResumePage() {
         {/* Human-in-the-Loop Verification Step */}
         {!running && !done && hitlData && (
           <div className="space-y-5 animate-slide-up">
+            {pausedHitlPayload && pausedHitlPayload.stage === 'verification_failed' && (
+              <div className="card p-4 border-red-500/30 bg-red-500/10 space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wider text-red-300">
+                  Verifier Agent Requested Content Verification
+                </p>
+                <p className="text-xs text-red-200">
+                  {String(pausedHitlPayload.feedback || pausedHitlPayload.generation_error || 'Resume verification failed. Review projects, work experience, skills, and retry with a new prompt.')}
+                </p>
+              </div>
+            )}
             <div className="card p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -711,6 +857,96 @@ export default function JDResumePage() {
                     })}
                   </div>
                 )}
+              </div>
+
+              {/* Work Experience & Skills Review */}
+              {hitlData.profile_experience && hitlData.profile_experience.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                    Work Experience
+                  </p>
+                  <div className="space-y-2">
+                    {hitlData.profile_experience.map((exp, idx) => {
+                      const checked = selectedExpIdx.includes(idx)
+                      return (
+                        <label
+                          key={`${exp.company}-${exp.role}-${idx}`}
+                          className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
+                            checked
+                              ? 'border-emerald-500/40 bg-emerald-500/5'
+                              : 'border-white/10 bg-white/5 hover:border-white/20'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleExperienceItem(idx)}
+                            className="mt-0.5 accent-emerald-500"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-white">
+                                {exp.role || 'Role'} @ {exp.company || 'Company'}
+                              </span>
+                              {exp.duration && (
+                                <span className="text-[11px] font-mono text-zinc-400">{exp.duration}</span>
+                              )}
+                            </div>
+                            {exp.bullets && exp.bullets.length > 0 && (
+                              <p className="text-xs text-zinc-500 mt-1 line-clamp-2">{exp.bullets[0]}</p>
+                            )}
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {(hitlData.profile_skills && hitlData.profile_skills.length > 0) || skillsText ? (
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <label htmlFor="hitl-skills" className="label">
+                    Skills to Highlight (comma-separated)
+                  </label>
+                  <input
+                    id="hitl-skills"
+                    type="text"
+                    className="input text-xs"
+                    placeholder="Python, FastAPI, LangGraph, Docker"
+                    value={skillsText}
+                    onChange={(e) => setSkillsText(e.target.value)}
+                  />
+                </div>
+              ) : null}
+
+              {/* Human Feedback & Custom LaTeX Build Prompt */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+                <div>
+                  <label htmlFor="hitl-human-feedback" className="label">
+                    Human Feedback <span className="text-zinc-500 font-normal">(optional)</span>
+                  </label>
+                  <textarea
+                    id="hitl-human-feedback"
+                    rows={2}
+                    className="textarea text-xs"
+                    placeholder="e.g. Emphasize distributed systems and quantization results"
+                    value={humanFeedback}
+                    onChange={(e) => setHumanFeedback(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="hitl-user-prompt" className="label">
+                    Prompt for Building Resume in LaTeX <span className="text-zinc-500 font-normal">(optional)</span>
+                  </label>
+                  <textarea
+                    id="hitl-user-prompt"
+                    rows={2}
+                    className="textarea text-xs"
+                    placeholder="e.g. Prioritize my LangGraph & FastAPI work in top bullets"
+                    value={userPrompt}
+                    onChange={(e) => setUserPrompt(e.target.value)}
+                  />
+                </div>
               </div>
 
               <div className="flex items-center justify-between gap-3 pt-2">

@@ -15,8 +15,10 @@ from typing import Optional, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from app.agents.llm import invoke_chat
+from app.agents.verifier_agent import verify_resume_with_groq_agent
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.langsmith import build_langgraph_trace_config, configure_langsmith_env
 from app.services.pdf_service import compile_latex_to_pdf, validate_latex
 from app.services.latex_templates import get_template, get_template_names
 from app.services.ats_mcp_service import evaluate_resume_with_ats_mcp
@@ -130,38 +132,21 @@ async def _run_agent2(
     job_description: str,
     profile: dict,
     latex_source: str,
+    user_id: Optional[str] = None,
 ) -> tuple[dict, bool, Optional[bytes], str]:
     """
-    Agent 2: Compile generated LaTeX to PDF using the free LaTeX compiler,
-    then evaluate ATS readiness (>80) and JD similarity (>75) via @veriworkly/ats-engine-mcp.
+    Agent 2 (Verifier Agent): Compile generated LaTeX to PDF, then use Groq model
+    acting as an agent to invoke `@veriworkly/ats-engine-mcp` + other checks.
     """
-    valid, issues = validate_latex(latex_source)
-    if not valid:
-        return (
-            {
-                "passed": False,
-                "score": 40,
-                "ats_score": 40,
-                "similarity_score": 0,
-                "issues": issues,
-                "feedback": f"Invalid LaTeX syntax: {'; '.join(issues)}",
-                "latex_valid": False,
-                "jd_match_score": 0,
-                "experience_relevance_score": 0,
-                "mode": "structural",
-            },
-            False,
-            None,
-            f"LaTeX validation failed: {'; '.join(issues)}",
-        )
-
-    pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(latex_source)
-    evaluation = await evaluate_resume_with_ats_mcp(
-        pdf_bytes=pdf_bytes if pdf_success else None,
+    _ = (job_role, company)
+    return await verify_resume_with_groq_agent(
         latex_source=latex_source,
         job_description=job_description,
+        profile=profile,
+        user_id=user_id,
+        compile_fn=compile_latex_to_pdf,
+        ats_eval_fn=evaluate_resume_with_ats_mcp,
     )
-    return evaluation, pdf_success, pdf_bytes, pdf_error
 
 
 # ── Main async pipeline ───────────────────────────────────────────────────────
@@ -219,6 +204,7 @@ async def _verify_resume(state: PipelineState) -> dict:
         job_description=state["job_description"],
         profile=state["profile"],
         latex_source=state["latex_source"],
+        user_id=state.get("user_id"),
     )
     return {
         "verification": verification,
@@ -291,17 +277,27 @@ async def run_pipeline(
     template_key: str = "auto",
     resume_id: Optional[str] = None,
 ) -> PipelineResult:
+    configure_langsmith_env(settings)
+    trace_config = build_langgraph_trace_config(
+        run_name="resume_pipeline",
+        user_id=user_id,
+        tags=["pipeline", template_key],
+        metadata={"job_role": job_role, "company": company, "template_key": template_key},
+    )
     async with use_user_gemini_context(user_id):
         used_gemini = has_effective_gemini(settings)
-        state = await _pipeline_graph.ainvoke({
-            "job_role": job_role,
-            "company": company,
-            "job_description": job_description,
-            "profile": profile,
-            "user_id": user_id,
-            "requested_template_key": template_key,
-            "resume_id": resume_id,
-        })
+        state = await _pipeline_graph.ainvoke(
+            {
+                "job_role": job_role,
+                "company": company,
+                "job_description": job_description,
+                "profile": profile,
+                "user_id": user_id,
+                "requested_template_key": template_key,
+                "resume_id": resume_id,
+            },
+            config=trace_config,
+        )
     result = PipelineResult()
     result.template_key = state["template_key"]
     result.iterations = state["iterations"]

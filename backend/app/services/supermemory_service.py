@@ -12,6 +12,7 @@ from typing import Any, Optional
 import httpx
 
 from app.core.config import get_settings
+from app.core.langsmith import traceable
 from app.services.github_oauth_service import sanitize_repo_context_text
 from app.services.secrets_service import (
     get_active_supermemory_context,
@@ -40,6 +41,7 @@ def _extract_summary_from_content(content: str) -> str:
     return content.strip()
 
 
+@traceable(name="supermemory_upsert_repo", run_type="tool")
 async def upsert_repo_memory(
     user_id: str,
     repo: dict[str, Any],
@@ -114,6 +116,7 @@ async def upsert_repo_memory(
         return False
 
 
+@traceable(name="supermemory_search_repos", run_type="retriever")
 async def search_relevant_repos(
     user_id: str,
     jd_query: str,

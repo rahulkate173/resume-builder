@@ -20,7 +20,9 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.agents.jd_resume_pipeline import (
     _web_search_agent,
+    get_jd_pipeline_state,
     prepare_jd_hitl_preview,
+    resume_jd_pipeline_stream,
     run_jd_pipeline_stream,
 )
 
@@ -78,12 +80,34 @@ class JDResumeRequest(BaseModel):
     verified_company_info:     Optional[str] = Field(default=None, max_length=2000)
     selected_profile_projects: Optional[list[dict[str, Any]]] = None
     selected_github_repos:     Optional[list[dict[str, Any]]] = None
+    selected_experience:       Optional[list[dict[str, Any]]] = None
+    selected_skills:           Optional[list[str]] = None
+    selected_languages:        Optional[list[str]] = None
     max_projects:              int = Field(default=2, ge=0, le=6)
+    human_feedback:            str = Field(default="", max_length=2000)
+    user_prompt:               str = Field(default="", max_length=2000)
+    enable_hitl:               bool = False
 
     @field_validator("company_url", mode="before")
     @classmethod
     def validate_company_url(cls, value: Any) -> Optional[str]:
         return _normalize_optional_company_url(value)
+
+
+class JDHitlResumeRequest(BaseModel):
+    thread_id:                 str = Field(..., min_length=1, max_length=128)
+    approved:                  bool = True
+    abort:                     bool = False
+    human_feedback:            str = Field(default="", max_length=2000)
+    user_prompt:               str = Field(default="", max_length=2000)
+    template_key:              Optional[str] = None
+    verified_company_info:     Optional[str] = Field(default=None, max_length=2000)
+    selected_profile_projects: Optional[list[dict[str, Any]]] = None
+    selected_github_repos:     Optional[list[dict[str, Any]]] = None
+    selected_experience:       Optional[list[dict[str, Any]]] = None
+    selected_skills:           Optional[list[str]] = None
+    selected_languages:        Optional[list[str]] = None
+    max_projects:              Optional[int] = Field(default=None, ge=0, le=6)
 
 
 # ── POST /jd-resume/prepare (HITL pre-flight discovery) ───────────────────────
@@ -170,7 +194,13 @@ async def generate_jd_resume(
                 verified_company_info=body.verified_company_info,
                 selected_profile_projects=body.selected_profile_projects,
                 selected_github_repos=body.selected_github_repos,
+                selected_experience=body.selected_experience,
+                selected_skills=body.selected_skills,
+                selected_languages=body.selected_languages,
                 max_projects=body.max_projects,
+                human_feedback=body.human_feedback,
+                user_prompt=body.user_prompt,
+                enable_hitl_interrupts=body.enable_hitl,
             ):
                 yield f"data: {json.dumps(step)}\n\n"
         except Exception as e:
@@ -182,6 +212,69 @@ async def generate_jd_resume(
         media_type="text/event-stream",
         headers={
             "Cache-Control":  "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+# ── POST /jd-resume/hitl/resume (SSE streaming HITL feedback/retry loop) ─────
+
+@router.post("/hitl/resume")
+async def resume_jd_resume_hitl(
+    body: JDHitlResumeRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Resume a paused Human-in-the-Loop LangGraph session (`thread_id`) with
+    human feedback, a new prompt, or edited projects/experience/skills/template.
+    """
+    user_id = current_user["sub"]
+    saved = await get_jd_pipeline_state(body.thread_id)
+    if not saved:
+        raise HTTPException(status_code=404, detail="HITL session not found or expired.")
+    if saved.get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="Not authorized to resume this session.")
+
+    resume_payload: dict[str, Any] = {
+        "approved": body.approved,
+        "abort": body.abort,
+        "human_feedback": body.human_feedback,
+        "user_prompt": body.user_prompt,
+    }
+    if body.template_key is not None:
+        resume_payload["template_key"] = body.template_key
+    if body.verified_company_info is not None:
+        resume_payload["verified_company_info"] = body.verified_company_info
+    if body.selected_profile_projects is not None:
+        resume_payload["selected_profile_projects"] = body.selected_profile_projects
+    if body.selected_github_repos is not None:
+        resume_payload["selected_github_repos"] = body.selected_github_repos
+    if body.selected_experience is not None:
+        resume_payload["selected_experience"] = body.selected_experience
+    if body.selected_skills is not None:
+        resume_payload["selected_skills"] = body.selected_skills
+    if body.selected_languages is not None:
+        resume_payload["selected_languages"] = body.selected_languages
+    if body.max_projects is not None:
+        resume_payload["max_projects"] = body.max_projects
+
+    async def event_stream():
+        try:
+            async for step in resume_jd_pipeline_stream(
+                thread_id=body.thread_id,
+                user_id=user_id,
+                resume_payload=resume_payload,
+            ):
+                yield f"data: {json.dumps(step)}\n\n"
+        except Exception as e:
+            err = {"type": "error", "message": str(e), "percent": 0}
+            yield f"data: {json.dumps(err)}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
         },
     )

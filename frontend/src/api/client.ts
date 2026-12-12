@@ -396,6 +396,14 @@ export interface JDProfileProjectCandidate {
   link?: string
 }
 
+export interface JDProfileExperienceCandidate {
+  company: string
+  role: string
+  duration?: string
+  location?: string
+  bullets?: string[]
+}
+
 export interface JDPrepareResponse {
   company: string
   company_url?: string
@@ -413,6 +421,9 @@ export interface JDPrepareResponse {
   github_oauth_warning?: string
   github_selected_repos_count?: number
   profile_projects: JDProfileProjectCandidate[]
+  profile_experience?: JDProfileExperienceCandidate[]
+  profile_skills?: string[]
+  profile_languages?: string[]
   default_max_projects: number
 }
 
@@ -421,7 +432,29 @@ export interface JDHITLOptions {
   verifiedCompanyInfo?: string
   selectedProfileProjects?: JDProfileProjectCandidate[]
   selectedGithubRepos?: JDGitHubRepoCandidate[]
+  selectedExperience?: JDProfileExperienceCandidate[]
+  selectedSkills?: string[]
+  selectedLanguages?: string[]
   maxProjects?: number
+  humanFeedback?: string
+  userPrompt?: string
+  enableHitl?: boolean
+}
+
+export interface JDHitlResumePayload {
+  thread_id: string
+  approved?: boolean
+  abort?: boolean
+  human_feedback?: string
+  user_prompt?: string
+  template_key?: string
+  verified_company_info?: string
+  selected_profile_projects?: JDProfileProjectCandidate[]
+  selected_github_repos?: JDGitHubRepoCandidate[]
+  selected_experience?: JDProfileExperienceCandidate[]
+  selected_skills?: string[]
+  selected_languages?: string[]
+  max_projects?: number
 }
 
 export const jdResumeApi = {
@@ -494,8 +527,26 @@ export const jdResumeApi = {
       if (hitlOptions.selectedGithubRepos !== undefined) {
         payload.selected_github_repos = hitlOptions.selectedGithubRepos
       }
+      if (hitlOptions.selectedExperience !== undefined) {
+        payload.selected_experience = hitlOptions.selectedExperience
+      }
+      if (hitlOptions.selectedSkills !== undefined) {
+        payload.selected_skills = hitlOptions.selectedSkills
+      }
+      if (hitlOptions.selectedLanguages !== undefined) {
+        payload.selected_languages = hitlOptions.selectedLanguages
+      }
       if (hitlOptions.maxProjects !== undefined) {
         payload.max_projects = hitlOptions.maxProjects
+      }
+      if (hitlOptions.humanFeedback !== undefined) {
+        payload.human_feedback = hitlOptions.humanFeedback
+      }
+      if (hitlOptions.userPrompt !== undefined) {
+        payload.user_prompt = hitlOptions.userPrompt
+      }
+      if (hitlOptions.enableHitl !== undefined) {
+        payload.enable_hitl = hitlOptions.enableHitl
       }
     }
     const resp = await fetch(`${API_BASE_URL}/jd-resume/generate`, {
@@ -508,43 +559,69 @@ export const jdResumeApi = {
       signal,
     })
 
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({ detail: resp.statusText }))
-      throw new Error(err.detail || 'JD pipeline failed')
-    }
+    return await _readSseStream(resp, onStep)
+  },
 
-    const reader = resp.body?.getReader()
-    const decoder = new TextDecoder()
-    let finalResult: Record<string, unknown> = {}
+  resumeHitl: async (
+    payload: JDHitlResumePayload,
+    onStep: (step: Record<string, unknown>) => void,
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>> => {
+    const token = useAuthStore.getState().token
+    const resp = await fetch(`${API_BASE_URL}/jd-resume/hitl/resume`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+      signal,
+    })
 
-    if (!reader) throw new Error('No response body')
+    return await _readSseStream(resp, onStep)
+  },
+}
 
-    try {
-      let buf = ''
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buf += decoder.decode(value, { stream: true })
-        const lines = buf.split('\n')
-        buf = lines.pop() ?? ''
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            try {
-              const step = JSON.parse(line.slice(6))
-              if (step.type === 'done' || step.type === 'error') {
-                finalResult = step
-              }
-              onStep(step)
-            } catch { /* ignore parse errors */ }
-          }
+async function _readSseStream(
+  resp: Response,
+  onStep: (step: Record<string, unknown>) => void,
+): Promise<Record<string, unknown>> {
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: resp.statusText }))
+    throw new Error(err.detail || 'JD pipeline failed')
+  }
+
+  const reader = resp.body?.getReader()
+  const decoder = new TextDecoder()
+  let finalResult: Record<string, unknown> = {}
+
+  if (!reader) throw new Error('No response body')
+
+  try {
+    let buf = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buf += decoder.decode(value, { stream: true })
+      const lines = buf.split('\n')
+      buf = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try {
+            const step = JSON.parse(line.slice(6))
+            if (step.type === 'done' || step.type === 'error' || step.type === 'hitl_required') {
+              finalResult = step
+            }
+            onStep(step)
+          } catch { /* ignore parse errors */ }
         }
       }
-    } finally {
-      reader.releaseLock()
     }
+  } finally {
+    reader.releaseLock()
+  }
 
-    return finalResult
-  },
+  return finalResult
 }
 
 export default api
