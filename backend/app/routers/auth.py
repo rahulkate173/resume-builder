@@ -125,4 +125,5 @@ async def get_me(current_user: dict = Depends(get_current_user)):
         created_at=user["created_at"],
         auth_provider=user.get("auth_provider", "local"),
         github_login=user.get("github_login"),
+        google_email=user.get("google_email"),
     )

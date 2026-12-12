@@ -60,9 +60,13 @@ async def _ensure_indexes() -> None:
     await db.users.create_index("username", unique=True)
     await db.users.create_index("email", unique=True)
     await db.users.create_index("github_id", unique=True, sparse=True)
+    await db.users.create_index("google_id", unique=True, sparse=True)
     # github_oauth_states
     await db.github_oauth_states.create_index("state_hash", unique=True)
     await db.github_oauth_states.create_index("expires_at", expireAfterSeconds=0)
+    # google_oauth_states
+    await db.google_oauth_states.create_index("state_hash", unique=True)
+    await db.google_oauth_states.create_index("expires_at", expireAfterSeconds=0)
     # profiles
     await db.profiles.create_index("user_id", unique=True)
     # resumes (history)

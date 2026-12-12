@@ -66,6 +66,7 @@ class UserResponse(BaseModel):
     created_at: datetime
     auth_provider: str = "local"
     github_login: Optional[str] = None
+    google_email: Optional[str] = None
 
 
 # ── DB document ───────────────────────────────────────────────────────────────
@@ -78,6 +79,8 @@ class UserInDB(BaseModel):
     auth_provider: str = "local"
     github_id: Optional[str] = None
     github_login: Optional[str] = None
+    google_id: Optional[str] = None
+    google_email: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 

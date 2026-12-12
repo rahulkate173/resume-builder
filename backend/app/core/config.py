@@ -102,6 +102,13 @@ class Settings(BaseSettings):
     github_oauth_repo_scope: str = "repo"
     github_oauth_state_ttl_seconds: int = 600
 
+    # ── Google (OAuth 2.0 Sign-In / Sign-Up) ──────────────────────────────
+    google_client_id: Optional[str] = None
+    google_client_secret: Optional[str] = None
+    google_oauth_redirect_uri: Optional[str] = None
+    google_oauth_login_scope: str = "openid email profile"
+    google_oauth_state_ttl_seconds: int = 600
+
     # ── Supermemory (GitHub Repo Semantic Caching) ────────────────────────
     supermemory_api_key: Optional[str] = None
     supermemory_base_url: str = "https://api.supermemory.ai"
@@ -253,6 +260,13 @@ class Settings(BaseSettings):
         return bool(
             (self.github_client_id or "").strip()
             and (self.github_client_secret or "").strip()
+        )
+
+    @property
+    def has_google_oauth(self) -> bool:
+        return bool(
+            (self.google_client_id or "").strip()
+            and (self.google_client_secret or "").strip()
         )
 
     @property

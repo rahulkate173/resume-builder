@@ -14,6 +14,7 @@ import UploadResumePage from '@/pages/UploadResumePage'
 import Profile from '@/pages/Profile'
 import Secrets from '@/pages/Secrets'
 import GitHubCallbackPage from '@/pages/GitHubCallbackPage'
+import GoogleCallbackPage from '@/pages/GoogleCallbackPage'
 import Navbar from '@/components/Navbar'
 
 export type BackendStatus = 'checking' | 'online' | 'offline'
@@ -93,6 +94,7 @@ function AppRoutes() {
         <Route path="/login"    element={<PublicRoute><Login backendStatus={backendStatus} /></PublicRoute>} />
         <Route path="/register" element={<PublicRoute><Register /></PublicRoute>} />
         <Route path="/auth/github/callback" element={<GitHubCallbackPage />} />
+        <Route path="/auth/google/callback" element={<GoogleCallbackPage />} />
 
         {/* Protected */}
         <Route path="/dashboard"       element={<PrivateRoute><><Navbar /><Dashboard /></></PrivateRoute>} />

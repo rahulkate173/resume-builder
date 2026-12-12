@@ -72,6 +72,37 @@ export interface GitHubOAuthCallbackPayload {
   error_description?: string
 }
 
+export interface GoogleOAuthConfig {
+  enabled: boolean
+  login_scopes: string[]
+  login_explanation: string
+}
+
+export interface GoogleOAuthStartResponse {
+  authorize_url: string
+  state: string
+  requested_scopes: string[]
+  scope_explanation: string
+}
+
+export interface GoogleOAuthCallbackPayload {
+  code?: string
+  state: string
+  error?: string
+  error_description?: string
+}
+
+export interface GoogleLoginTokenResponse {
+  access_token: string
+  refresh_token: string
+  token_type: string
+  expires_in: number
+  is_new_user: boolean
+  google_email: string
+  name: string
+  next_path: string
+}
+
 export interface SelectedGitHubRepo {
   full_name: string
   name: string
@@ -165,6 +196,14 @@ export const authApi = {
     }),
   githubCallback: (payload: GitHubOAuthCallbackPayload) =>
     api.post('/auth/github/callback', payload),
+  googleConfig: () => api.get<GoogleOAuthConfig>('/auth/google/config'),
+  googleStart: (redirectUri?: string, nextPath?: string) =>
+    api.post<GoogleOAuthStartResponse>('/auth/google/start', {
+      redirect_uri: redirectUri,
+      next_path: nextPath,
+    }),
+  googleCallback: (payload: GoogleOAuthCallbackPayload) =>
+    api.post<GoogleLoginTokenResponse>('/auth/google/callback', payload),
 }
 
 // ── GitHub OAuth (Private Repository Authorization) ───────────────────────────
