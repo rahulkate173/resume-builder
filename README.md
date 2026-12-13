@@ -11,22 +11,57 @@
 ![MongoDB](https://img.shields.io/badge/MongoDB-Motor_Async-47A248?logo=mongodb&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
+<br />
+
+### 🚀 [Live Demo — Launch BuildCV v2](https://resume-builder-rho-sooty.vercel.app)
+
+[![Open Live App](https://img.shields.io/badge/Live_Demo-resume--builder--rho--sooty.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://resume-builder-rho-sooty.vercel.app)
+
+</div>
+
+---
+
+### 📸 Screenshots & System Preview
+
+<div align="center">
+
+| System Architecture Flow | GitHub OAuth Verification | UI Workspace Preview |
+|---|---|---|
+| ![System Flow Diagram](assests/system-flow-diagram.png) | ![GitHub OAuth Proof](assests/github-oauth-proof.png) | *UI screenshots (Landing, JD Resume Studio, Profile) coming soon — add captures in `assests/`* |
+
 </div>
 
 ---
 
 ## ✨ Highlights
 
-- **7-Agent JD-Tailored LangGraph Pipeline (SSE Streaming)** — Researches the target company via Tavily, distills job requirements, pulls relevant GitHub repositories via MCP/GitHub API, drafts ATS-ready LaTeX, and iteratively self-corrects via PDF compilation + `@veriworkly/ats-engine-mcp` until quality thresholds pass.
-- **Dual-LLM Provider Architecture (Gemini + Groq)** — Routes LaTeX generation, JD summarization, bullet rewriting, and executive summaries through **Gemini** (with multi-model retry/fallback), while **Groq** (`qwen/qwen3.8-27b`) powers fast ATS auditing and intelligent PDF-to-profile structuring.
+- **7-Agent & Orchestrated JD-Tailored LangGraph Pipelines (SSE Streaming & HITL)** — Researches the target company via Tavily, distills job requirements (`StructuredRequirements`), retrieves relevant projects from SuperMemory / Canonical Project Records, drafts ATS-ready 1-page LaTeX, verifies factual grounding and layout (`PyMuPDF`), and iteratively self-corrects via `@veriworkly/ats-engine-mcp` + Groq (`qwen/qwen3.8-27b`).
+- **Dual-LLM Provider Architecture (Gemini + Groq)** — Routes LaTeX generation, JD summarization, bullet rewriting, and executive summaries through **Gemini** (with multi-model retry/fallback), while **Groq** (`qwen/qwen3.8-27b`) powers repository distillation, MCP-backed verification, ATS auditing, and intelligent PDF-to-profile structuring.
+- **LinkedIn Profile Import (`linkedin_scraper/`)** — Imports resume-ready LinkedIn sections (about summary, experience, education, skills, projects, certifications, honors/achievements, featured items, languages) from a validated `/in/<username>` profile URL via Apify (`APIFY_TOKEN`), with in-memory TTL caching (`force_refresh`) and clean profile merging (`POST /api/v1/profiles/linkedin/scrape`), plus a standalone FastAPI + Streamlit app with offline sample-dataset preview.
 - **Zero-Token & Hybrid PDF Resume Import** — Extracts reading-order text (including multi-column layouts) and embedded hyperlink annotations with **PyMuPDF / pdfplumber**, then structures fields either deterministically or with **Groq AI** into your saved profile.
-- **GitHub OAuth & Private Repository Context** — Sign in with GitHub (`read:user`, `user:email`) or explicitly authorize private repositories (`repo`) in Profile and JD Resume HITL, with encrypted token storage, ephemeral context extraction, and clean disconnect/revocation. See [docs/GITHUB_OAUTH.md](docs/GITHUB_OAUTH.md).
-- **BYOK Encrypted Secrets & Token Observability** — Per-user Fernet-encrypted Gemini and Groq API keys with model selection, quota/block detection, key rotation, and live token/latency telemetry dashboards.
+- **GitHub OAuth, Google OAuth & Private Repository Context** — Sign in with Google or GitHub (`read:user`, `user:email`), or explicitly authorize private GitHub repositories (`repo`) in Profile and JD Resume HITL, with encrypted token storage, repository distillation into SuperMemory, and clean disconnect/revocation. See [docs/GITHUB_OAUTH.md](docs/GITHUB_OAUTH.md).
+- **BYOK Encrypted Secrets & Token Observability** — Per-user Fernet-encrypted Gemini, Groq, and SuperMemory API keys with model selection, quota/block detection, key rotation, and live token/latency telemetry dashboards.
 - **Deterministic Fallbacks Everywhere** — Every agent and parser degrades gracefully to deterministic heuristics so the application stays functional even offline or without API keys.
 
 ---
 
+## 📚 Documentation
+
+| Document | Status | Topic |
+|---|---|---|
+| [docs/GITHUB_OAUTH.md](docs/GITHUB_OAUTH.md) | ✅ Available | GitHub OAuth sign-in, private repository scopes, state/CSRF checks, and revocation |
+| `docs/ARCHITECTURE.md` | 🟡 Planned | Deep dive into Ingestion & Resume Generation LangGraph state machines and LLMOps |
+| `docs/LINKEDIN_IMPORT.md` | 🟡 Planned | LinkedIn Apify scraper setup, field mapping, caching, and standalone Streamlit app |
+| `docs/API_REFERENCE.md` | 🟡 Planned | Full OpenAPI route schemas, request/response examples, and SSE event formats |
+| `docs/BYOK_SECURITY.md` | 🟡 Planned | Fernet key encryption, OAuth token vault isolation, and per-user secret precedence |
+| `docs/DEPLOYMENT.md` | 🟡 Planned | Render + Vercel + Docker Compose production setup and CORS/OAuth callback checklist |
+| `docs/TROUBLESHOOTING.md` | 🟡 Planned | Common LaTeX, MCP, MongoDB, SuperMemory, and OAuth configuration fixes |
+
+---
+
 ## 🤖 Agent Orchestration Architecture
+
+> 🗺️ **Interactive Architecture Diagram (Figma FigJam):** [Resume Builder — Agentic Graph Architecture](https://www.figma.com/board/oKlIiLZrbSVScOXG30GQ67/Resume-Builder-%E2%80%94-Agentic-Graph-Architecture?node-id=0-1&t=PJGGrK6oipRLK9Xd-1)
 
 ### 1. System-Wide Multi-Agent & Provider Routing
 
@@ -139,8 +174,11 @@ flowchart LR
 
 | Component | Module | Provider / Engine | Purpose |
 |---|---|---|---|
-| **JD Tailored Pipeline** | [jd_resume_pipeline.py](backend/app/agents/jd_resume_pipeline.py) | LangGraph + Gemini + Tavily + GitHub + ATS MCP | 7-stage SSE-streamed JD resume generator with self-correction loop (up to 5 iterations) |
+| **JD Tailored Pipeline** | [jd_resume_pipeline.py](backend/app/agents/jd_resume_pipeline.py) | LangGraph + Gemini + Tavily + GitHub + ATS MCP | 7-stage SSE-streamed JD resume generator with HITL & self-correction loop |
+| **Ingestion & Memory Orchestrator** | [ingestion_orchestrator.py](backend/app/agents/ingestion_orchestrator.py) | LangGraph + Groq + SuperMemory + MongoDB | End-to-end profile, LinkedIn & GitHub extraction, deduplication & dual-write indexer |
+| **Resume & LLMOps Orchestrator** | [resume_orchestrator.py](backend/app/agents/resume_orchestrator.py) | LangGraph + Gemini + Groq MCP + PyMuPDF | Profile validation gate, parallel context/memory retrieval, factual check, 1-page gate & HITL |
 | **Standard Pipeline** | [pipeline.py](backend/app/agents/pipeline.py) | LangGraph + Gemini + ATS MCP | Template fill, verification loop, and PDF persistence |
+| **LinkedIn Scraper Service** | [linkedin_scraper_service.py](backend/app/services/linkedin_scraper_service.py) | Apify (`harvestapi/linkedin-profile-scraper`) | Validates single LinkedIn URLs, scrapes resume sections, caches, and merges into `UserProfile` |
 | **PDF Parser Agent** | [pdf_parser_agent.py](backend/app/agents/pdf_parser_agent.py) | Groq (`qwen/qwen3.8-27b`) + Deterministic Merge | Structures raw PDF text & hyperlinks into `UserProfile` JSON |
 | **ATS Auditor (Agent 2)** | [ats_auditor.py](backend/app/agents/ats_auditor.py) | Groq (`ChatGroq`) + Heuristic Fallback | Scores LaTeX resumes against JDs and suggests fixes |
 | **Bullet Rewriter** | [bullet_rewriter.py](backend/app/agents/bullet_rewriter.py) | Gemini (`invoke_chat`) | Rewrites bullets into quantified XYZ impact statements |
@@ -158,12 +196,12 @@ resume-builder/
 ├── backend/                          # FastAPI (Python 3.12+)
 │   ├── app/
 │   │   ├── main.py                   # FastAPI app factory, CORS, GZip, /health & /api/v1/health
-│   │   ├── core/                     # Settings (pydantic-settings), Motor MongoDB, JWT, Fernet crypto
-│   │   ├── models/                   # Pydantic v2 schemas (User, Profile, Resume, Agent, Secret)
-│   │   ├── routers/                  # auth, profiles, resumes, jd_resume, agents, secrets
-│   │   ├── agents/                   # LangGraph pipelines, Gemini/Groq LLM wrappers, fallbacks
-│   │   └── services/                 # LaTeX templates, PDF compiler, MCP clients, Secrets, Parser
-│   ├── tests/                        # 98 pytest + httpx async unit/integration tests
+│   │   ├── core/                     # Settings (pydantic-settings), Motor MongoDB, JWT, Fernet crypto, LangSmith
+│   │   ├── models/                   # Pydantic v2 schemas (User, Profile, Resume, Agent, Secret, OAuth)
+│   │   ├── routers/                  # auth, github_oauth, google_oauth, profiles, resumes, jd_resume, agents, secrets
+│   │   ├── agents/                   # LangGraph pipelines & orchestrators, Gemini/Groq wrappers, fallbacks
+│   │   └── services/                 # LaTeX templates, PDF compiler, MCP clients, SuperMemory, LinkedIn scraper, Secrets
+│   ├── tests/                        # Pytest + httpx async unit/integration suites (141 tests)
 │   ├── .env.example                  # Backend environment template
 │   ├── Dockerfile
 │   └── requirements.txt
@@ -173,10 +211,21 @@ resume-builder/
 │   │   ├── store/                    # Zustand stores (auth, resume editor state)
 │   │   ├── pages/                    # Landing, Login, Register, Dashboard, Editor,
 │   │   │                             # JDResumePage, UploadResumePage, Profile, Secrets
-│   │   ├── components/               # Navbar, FormEditor, AIAgentPanel, ObservabilityCharts, etc.
-│   │   └── __tests__/                # Vitest + Testing Library unit tests
+│   │   ├── components/               # Navbar, FormEditor, LinkedInConnectPanel, AIAgentPanel, ObservabilityCharts, etc.
+│   │   └── __tests__/                # Vitest + Testing Library unit tests (11 test files, 30 tests)
 │   ├── nginx.conf
+│   ├── vercel.json                   # Vercel SPA routing rewrites
 │   └── Dockerfile
+├── linkedin_scraper/                 # Standalone LinkedIn Profile Scraper module (FastAPI + Streamlit + Apify)
+│   ├── backend/                      # Apify client, profile mapper, URL validator, pytest suite
+│   ├── frontend/                     # Streamlit exploration UI
+│   ├── EXAMPLE_dataset_linkedin-profile-scraper.json
+│   ├── .env.example                  # APIFY_TOKEN template
+│   └── README.md
+├── docs/                             # Documentation guides
+│   └── GITHUB_OAUTH.md               # GitHub OAuth scopes, state validation & revocation guide
+├── assests/                          # Architecture diagrams, Excalidraw sources & OAuth proof images
+├── CONTRIBUTE.md                     # Contribution workflow, coding standards & PR guide
 ├── docker-compose.yml                # MongoDB + Backend + Nginx Frontend stack
 └── .github/workflows/ci.yml          # GitHub Actions CI/CD
 ```
@@ -234,11 +283,30 @@ docker compose up --build
 - **Frontend**: http://localhost:3000
 - **Backend API**: http://localhost:8000
 
+### Option C — Standalone LinkedIn Scraper (`linkedin_scraper/`)
+
+The integrated profile import uses `APIFY_TOKEN` directly inside `backend/`. To run the standalone FastAPI + Streamlit scraper Explorer:
+
+```bash
+cd linkedin_scraper
+cp .env.example .env   # Set APIFY_TOKEN=your_apify_api_token_here
+
+# Terminal 1 — FastAPI scraper API (http://127.0.0.1:8000/docs)
+cd backend
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2 — Streamlit UI (http://localhost:8501)
+cd ../frontend
+pip install -r requirements.txt
+streamlit run app.py
+```
+
 ---
 
 ## ⚙️ Environment Variables
 
-Create `backend/.env` from [backend/.env.example](backend/.env.example):
+Create `backend/.env` from [backend/.env.example](backend/.env.example) (and optionally `linkedin_scraper/.env` from [linkedin_scraper/.env.example](linkedin_scraper/.env.example)):
 
 ```env
 # MongoDB (required)
@@ -253,7 +321,7 @@ JWT_SECRET_KEY=<generated-secret>
 GEMINI_API_KEY=your-gemini-api-key
 GEMINI_MODEL=gemini-3.5-flash
 
-# Groq (ATS auditor & PDF structuring agent — optional)
+# Groq (repo distiller, MCP verifier, ATS auditor & PDF structuring agent — optional)
 GROQ_API_KEY=your-groq-api-key
 GROQ_AGENT_MODEL=qwen/qwen3.8-27b
 GROQ_BASE_URL=https://api.groq.com
@@ -267,6 +335,18 @@ GITHUB_TOKEN=your-github-personal-access-token
 GITHUB_CLIENT_ID=your-github-oauth-client-id
 GITHUB_CLIENT_SECRET=your-github-oauth-client-secret
 # GITHUB_OAUTH_REDIRECT_URI=http://localhost:5173/auth/github/callback
+
+# Google OAuth (optional — sign-in & sign-up)
+GOOGLE_CLIENT_ID=your-google-oauth-client-id
+GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
+# GOOGLE_OAUTH_REDIRECT_URI=http://localhost:5173/auth/google/callback
+
+# SuperMemory (optional — semantic repository memory indexing & retrieval)
+SUPERMEMORY_API_KEY=your-supermemory-api-key
+SUPERMEMORY_BASE_URL=https://api.supermemory.ai
+
+# Apify / LinkedIn Profile Scraper (optional — Profile -> Connect LinkedIn import)
+APIFY_TOKEN=your_apify_api_token_here
 
 # LangSmith Tracing (optional)
 LANGSMITH_TRACING=false
@@ -287,65 +367,16 @@ ALLOWED_ORIGINS=http://localhost:5173,http://localhost:3000
 
 ## 📋 API Reference
 
-### Auth (`/api/v1/auth`)
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/v1/auth/register` | Register new user |
-| `POST` | `/api/v1/auth/login` | Authenticate → access & refresh JWTs |
-| `POST` | `/api/v1/auth/refresh` | Refresh access token |
-| `GET` | `/api/v1/auth/me` | Get current authenticated user |
-| `GET` | `/api/v1/auth/github/config` | Get GitHub OAuth availability and requested scope metadata |
-| `POST` | `/api/v1/auth/github/start` | Start Sign in with GitHub OAuth flow |
-| `POST` | `/api/v1/auth/github/callback` | Exchange GitHub login callback code for Resume Builder JWTs |
+High-level route groups exposed under `/api/v1` (browse complete OpenAPI schemas interactively at **Swagger UI** [`/docs`](http://localhost:8000/docs) and [`/redoc`](http://localhost:8000/redoc), or see `docs/API_REFERENCE.md` once published):
 
-### GitHub OAuth Private Repos (`/api/v1/github/oauth`)
-| Method | Endpoint | Description |
+| Route Group | Base Path | Key Capabilities |
 |---|---|---|
-| `GET` | `/api/v1/github/oauth/status` | Get masked GitHub OAuth status, scopes, and selected repos |
-| `POST` | `/api/v1/github/oauth/start` | Start user-bound GitHub repository OAuth authorization |
-| `POST` | `/api/v1/github/oauth/callback` | Validate state and store encrypted OAuth token |
-| `GET` | `/api/v1/github/oauth/repos` | List authorized repositories (`visibility=all|private|public`) |
-| `PUT` | `/api/v1/github/oauth/selected-repos` | Save explicitly selected repositories for resume context |
-| `POST` | `/api/v1/github/oauth/repos/context` | Fetch ephemeral sanitized repo context (not retained in DB) |
-| `DELETE` | `/api/v1/github/oauth/connection` | Disconnect GitHub, wipe token/selections, attempt remote revocation |
-
-### Profiles (`/api/v1/profiles`)
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/v1/profiles/me` | Get or auto-create user profile |
-| `PUT` | `/api/v1/profiles/me` | Update user profile fields |
-| `POST` | `/api/v1/profiles/parse-resume` | Upload `.pdf`/`.txt` resume (`?apply=true&use_groq=true`) |
-| `POST` | `/api/v1/profiles/github/repos` | Fetch public GitHub repositories for import |
-
-### Resumes & JD Pipeline (`/api/v1/resumes`, `/api/v1/jd-resume`)
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/v1/resumes` | List resumes (paginated) |
-| `POST` | `/api/v1/resumes` | Create resume + run standard LangGraph pipeline |
-| `GET` | `/api/v1/resumes/{id}` | Get resume details |
-| `PUT` | `/api/v1/resumes/{id}` | Update resume content / LaTeX |
-| `DELETE` | `/api/v1/resumes/{id}` | Delete resume |
-| `POST` | `/api/v1/resumes/{id}/duplicate` | Clone an existing resume |
-| `POST` | `/api/v1/resumes/{id}/export/pdf` | Compile and download PDF |
-| `POST` | `/api/v1/jd-resume/generate` | Run 7-agent JD pipeline with real-time SSE stream |
-
-### AI Agents (`/api/v1/agents`)
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/v1/agents/rewrite-bullet` | XYZ formula bullet rewriter (Gemini) |
-| `POST` | `/api/v1/agents/ats-audit` | ATS compliance & JD audit (Groq + fallback) |
-| `POST` | `/api/v1/agents/tailor-to-jd` | JD keyword gap analysis (Gemini) |
-| `POST` | `/api/v1/agents/generate-summary` | Tailored executive summary (Gemini) |
-| `GET` | `/api/v1/agents/models` | Active model configuration & availability |
-
-### Secrets & Health (`/api/v1/secrets`, `/health`)
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/secrets/gemini` | Manage encrypted Gemini API key & model |
-| `POST` | `/api/v1/secrets/gemini/reactivate` | Clear blocked state and retry Gemini key |
-| `GET` / `PUT` / `PATCH` / `DELETE` | `/api/v1/secrets/groq` | Manage encrypted Groq API key & model |
-| `GET` | `/api/v1/secrets/observability` | Query token consumption, latency, and block logs |
-| `GET` | `/api/v1/health` (and `/health`) | Database & AI availability health check |
+| **Auth & Social Login** | `/api/v1/auth` | Email/password registration & JWT refresh, Google OAuth (`/google/*`), GitHub sign-in (`/github/*`) |
+| **GitHub OAuth (Repos)** | `/api/v1/github/oauth` | Scoped private/public repository OAuth authorization, selection persistence, context fetch & revocation |
+| **Profiles & Ingestion** | `/api/v1/profiles` | Profile CRUD, PDF/TXT resume parse (`use_groq`), GitHub/SuperMemory sync, LinkedIn Apify scrape (`/linkedin/*`), Ingestion Orchestrator (`/ingest`) |
+| **Resumes & JD Orchestration** | `/api/v1/resumes`, `/api/v1/jd-resume` | Resume CRUD, cloning, PDF compilation/export, SSE 7-agent JD pipeline (`/generate`, `/hitl/resume`), and Resume Orchestrator (`/orchestrate`) |
+| **AI Agent Tools** | `/api/v1/agents` | Standalone bullet rewriter, ATS audit, JD keyword analysis, executive summary generator, and model status |
+| **Secrets & Health** | `/api/v1/secrets`, `/health` | Encrypted BYOK Gemini/Groq/SuperMemory key CRUD, quota reactivation, telemetry observability, and health checks |
 
 ---
 
@@ -396,6 +427,15 @@ npx tsc --noEmit
 | Frontend | React 18 · Vite 5 · TypeScript 5 · Tailwind CSS 3 · Zustand 5 |
 | Testing | pytest-asyncio · Vitest · Testing Library |
 | CI/CD & Infra | GitHub Actions · Docker · Docker Compose · Nginx |
+
+---
+
+## 🤝 Contributing
+
+Contributions of all kinds — bug fixes, new LaTeX templates, orchestrator enhancements, and documentation improvements — are welcome!
+
+- Read our development setup, code formatting (`black`, `ruff`), Conventional Commits, and pull request workflow in **[CONTRIBUTE.md](CONTRIBUTE.md)**.
+- Found a bug or have a feature request? Open an issue on **[GitHub Issues](https://github.com/rahulkate173/resume-builder/issues)**.
 
 ---
 
