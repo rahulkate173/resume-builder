@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import vercelConfig from '../../vercel.json'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Login from '@/pages/Login'
@@ -290,5 +291,21 @@ describe('GitHub OAuth frontend flows', () => {
       expect(screen.getByText(/GitHub authorization was revoked/i)).toBeTruthy()
       expect(screen.getByText('Private')).toBeTruthy()
     })
+  })
+
+  it('configures Vercel SPA rewrite so /auth/github/callback serves index.html', () => {
+    const parsed = vercelConfig as { rewrites?: Array<{ source: string; destination: string }> }
+    expect(Array.isArray(parsed.rewrites)).toBe(true)
+    const spaRewrite = parsed.rewrites?.find((rule) => rule.destination === '/index.html')
+    expect(spaRewrite).toBeTruthy()
+    // Ensure OAuth callback and standard SPA routes match the rewrite pattern
+    const sourcePattern = spaRewrite!.source
+      .replace(/^\//, '')
+      .replace(/^\(\((?!\?)/, '(')
+    const matcher = new RegExp(`^/${sourcePattern}$`)
+    expect(matcher.test('/auth/github/callback')).toBe(true)
+    expect(matcher.test('/auth/google/callback')).toBe(true)
+    expect(matcher.test('/login')).toBe(true)
+    expect(matcher.test('/api/v1/health')).toBe(false)
   })
 })

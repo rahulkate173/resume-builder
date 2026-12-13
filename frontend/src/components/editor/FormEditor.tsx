@@ -1,20 +1,24 @@
 import { useResumeStore } from '@/store/useResumeStore'
-import { User, Briefcase, GraduationCap, FolderOpen, Wrench, FileText } from 'lucide-react'
+import { User, Briefcase, GraduationCap, FolderOpen, Wrench, FileText, Trophy, BookmarkCheck } from 'lucide-react'
 import clsx from 'clsx'
 import PersonalSection from './sections/PersonalSection'
 import ExperienceSection from './sections/ExperienceSection'
 import EducationSection from './sections/EducationSection'
 import ProjectsSection from './sections/ProjectsSection'
 import SkillsSection from './sections/SkillsSection'
+import AchievementsSection from './sections/AchievementsSection'
+import FeaturedSection from './sections/FeaturedSection'
 import JobDetailsSection from './sections/JobDetailsSection'
 
 const TABS = [
-  { key: 'job',        label: 'Job Details',  icon: FileText    },
-  { key: 'personal',   label: 'Personal',     icon: User        },
-  { key: 'experience', label: 'Experience',   icon: Briefcase   },
-  { key: 'education',  label: 'Education',    icon: GraduationCap },
-  { key: 'projects',   label: 'Projects',     icon: FolderOpen  },
-  { key: 'skills',     label: 'Skills',       icon: Wrench      },
+  { key: 'job',          label: 'Job Details',  icon: FileText      },
+  { key: 'personal',     label: 'Personal',     icon: User          },
+  { key: 'experience',   label: 'Experience',   icon: Briefcase     },
+  { key: 'education',    label: 'Education',    icon: GraduationCap },
+  { key: 'projects',     label: 'Projects',     icon: FolderOpen    },
+  { key: 'skills',       label: 'Skills',       icon: Wrench        },
+  { key: 'achievements', label: 'Achievements', icon: Trophy        },
+  { key: 'featured',     label: 'Featured',     icon: BookmarkCheck },
 ]
 
 export default function FormEditor({ profileOnly = false }: { profileOnly?: boolean }) {
@@ -23,13 +27,15 @@ export default function FormEditor({ profileOnly = false }: { profileOnly?: bool
 
   const renderSection = () => {
     switch (activeTab) {
-      case 'job':        return <JobDetailsSection />
-      case 'personal':   return <PersonalSection />
-      case 'experience': return <ExperienceSection />
-      case 'education':  return <EducationSection />
-      case 'projects':   return <ProjectsSection />
-      case 'skills':     return <SkillsSection />
-      default:           return <PersonalSection />
+      case 'job':          return <JobDetailsSection />
+      case 'personal':     return <PersonalSection />
+      case 'experience':   return <ExperienceSection />
+      case 'education':    return <EducationSection />
+      case 'projects':     return <ProjectsSection />
+      case 'skills':       return <SkillsSection />
+      case 'achievements': return <AchievementsSection />
+      case 'featured':     return <FeaturedSection />
+      default:             return <PersonalSection />
     }
   }
 

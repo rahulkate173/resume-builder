@@ -16,11 +16,14 @@ import pytest_asyncio
 from bson import ObjectId
 from httpx import ASGITransport, AsyncClient
 
-# Set test env before importing app
+# Set test env before importing app so unit tests stay hermetic and never hit live external LLMs/search
 os.environ.setdefault("MONGODB_URI", "mongodb://localhost:27017")
 os.environ.setdefault("MONGODB_DB_NAME", "resume_builder_test")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-testing-only-32chars")
 os.environ.setdefault("GEMINI_API_KEY", "")
+os.environ.setdefault("GROQ_API_KEY", "")
+os.environ.setdefault("TAVILY_API_KEY", "")
+os.environ.setdefault("LANGSMITH_TRACING", "false")
 os.environ.setdefault("DEBUG", "true")
 
 from app.core import database as db_module

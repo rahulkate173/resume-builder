@@ -76,7 +76,7 @@ def build_chat_model(
         google_api_key=effective_key,
         temperature=temperature,
         max_output_tokens=max_tokens,
-        retries=2,
+        max_retries=2,
         include_thoughts=False,
         **thinking_kwargs,
     )
@@ -275,7 +275,7 @@ def build_groq_chat_model(
         temperature=temperature,
         max_tokens=max_tokens,
         max_retries=2,
-        request_timeout=settings.groq_timeout_seconds,
+        timeout=settings.groq_timeout_seconds,
         **extra,
     )
 

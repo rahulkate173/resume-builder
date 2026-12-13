@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import { profileApi } from '@/api/client'
 import FormEditor from '@/components/editor/FormEditor'
 import GitHubOAuthPanel from '@/components/profile/GitHubOAuthPanel'
+import LinkedInConnectPanel from '@/components/profile/LinkedInConnectPanel'
 import { useResumeStore, type ProjectEntry } from '@/store/useResumeStore'
 
 interface GitHubRepository {
@@ -90,6 +91,7 @@ export default function Profile() {
       projects: data.projects || [],
       certifications: data.certifications || [],
       achievements: data.achievements || [],
+      featured_posts: data.featured_posts || [],
       skills: data.skills || [],
       languages: data.languages || [],
     })
@@ -135,6 +137,7 @@ export default function Profile() {
       projects: profileProjects,
       certifications: resume.certifications,
       achievements: resume.achievements,
+      featured_posts: resume.featured_posts,
       skills: resume.skills,
       languages: resume.languages,
     })
@@ -389,10 +392,18 @@ export default function Profile() {
               <Github className="w-3.5 h-3.5" /> Fetch GitHub Repositories
             </button>
           </div>
-          <p className="text-xs text-zinc-600">
-            LinkedIn profile links are saved to your resume; importing LinkedIn data requires LinkedIn OAuth/API access.
+          <p className="text-xs text-[var(--gf-muted)]">
+            Save changes after editing tabs manually, or use Connect LinkedIn / Connect GitHub below to sync profile sections.
           </p>
         </section>
+
+        <LinkedInConnectPanel
+          initialLinkedinUrl={resume.linkedin}
+          onProfileImported={(importedProfile) => {
+            applyProfileData(importedProfile)
+            markClean()
+          }}
+        />
 
         <GitHubOAuthPanel
           onImportRepositories={handleImportAuthorizedRepositories}

@@ -48,6 +48,13 @@ class AchievementEntry(BaseModel):
     description: str = ""
 
 
+class FeaturedPostEntry(BaseModel):
+    title: str = ""
+    subtitle: str = ""
+    description: str = ""
+    url: str = ""
+
+
 class CustomLink(BaseModel):
     label: str = ""
     url: str = ""
@@ -81,9 +88,12 @@ class UserProfile(BaseModel):
     projects: list[ProjectEntry] = Field(default_factory=list)
     certifications: list[CertificationEntry] = Field(default_factory=list)
     achievements: list[AchievementEntry] = Field(default_factory=list)
+    featured_posts: list[FeaturedPostEntry] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     # Meta
+    linkedin_synced_at: Optional[datetime] = None
+    linkedin_import_counts: Optional[dict[str, int]] = None
     updated_at: datetime = Field(default_factory=datetime.utcnow)
 
     model_config = {"populate_by_name": True}
@@ -112,5 +122,6 @@ class ProfileUpdateRequest(BaseModel):
     projects: Optional[list[ProjectEntry]] = None
     certifications: Optional[list[CertificationEntry]] = None
     achievements: Optional[list[AchievementEntry]] = None
+    featured_posts: Optional[list[FeaturedPostEntry]] = None
     skills: Optional[list[str]] = None
     languages: Optional[list[str]] = None

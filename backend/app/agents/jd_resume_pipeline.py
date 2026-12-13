@@ -400,6 +400,7 @@ def _extract_essential_profile(profile: dict, summary: str = "") -> dict:
         ],
         "certifications": profile.get("certifications", [])[:4],
         "achievements": profile.get("achievements", [])[:4],
+        "featured_posts": profile.get("featured_posts", [])[:3],
     }
 
 
