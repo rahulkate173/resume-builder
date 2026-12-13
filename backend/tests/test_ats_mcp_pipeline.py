@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.agents import jd_resume_pipeline, llm, pipeline
+from app.agents import jd_resume_pipeline, llm, pipeline, verifier_agent
 from app.core.config import Settings
 from app.services import ats_mcp_service, github_mcp_service, secrets_service
 
@@ -123,6 +123,7 @@ Engineer at Acme
     monkeypatch.setattr(pipeline, "compile_latex_to_pdf", fake_compile)
     monkeypatch.setattr(pipeline, "evaluate_resume_with_ats_mcp", fake_mcp)
     monkeypatch.setattr(pipeline, "_save_to_db", AsyncMock())
+    monkeypatch.setattr(verifier_agent, "has_effective_groq", lambda *_a, **_k: False)
 
     result = await pipeline.run_pipeline(
         job_role="Backend Engineer",
@@ -190,6 +191,7 @@ Engineer at Acme
     monkeypatch.setattr(jd_resume_pipeline, "compile_latex_to_pdf", fake_compile)
     monkeypatch.setattr(jd_resume_pipeline, "evaluate_resume_with_ats_mcp", fake_mcp)
     monkeypatch.setattr(jd_resume_pipeline, "_persist_jd_resume", AsyncMock(return_value={"resume_id": "r1"}))
+    monkeypatch.setattr(verifier_agent, "has_effective_groq", lambda *_a, **_k: False)
 
     result = await jd_resume_pipeline.run_jd_pipeline(
         job_role="Backend Engineer",

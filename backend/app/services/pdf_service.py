@@ -27,6 +27,21 @@ def _is_pdf_response(resp: httpx.Response) -> bool:
     return resp.is_success and b"%PDF-" in resp.content[:1024]
 
 
+def get_pdf_page_count(pdf_bytes: Optional[bytes]) -> Optional[int]:
+    """Return the exact page count of compiled PDF bytes via PyMuPDF, or None if unreadable."""
+    if not pdf_bytes or b"%PDF-" not in pdf_bytes[:1024]:
+        return None
+    try:
+        try:
+            import pymupdf as _pymupdf
+        except ImportError:  # pragma: no cover
+            import fitz as _pymupdf
+        with _pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+            return len(doc)
+    except Exception:
+        return None
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Public API
 # ─────────────────────────────────────────────────────────────────────────────

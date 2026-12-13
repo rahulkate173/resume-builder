@@ -81,22 +81,31 @@ def fallback_ats_audit(
         "skills": bool(re.search(r"\\section\{.*skill", text, re.I)),
         "projects": bool(re.search(r"\\section\{.*project", text, re.I)),
     }
-    section_scores = {k: 25 if v else 0 for k, v in sections.items()}
-    base_score = sum(section_scores.values())
+    section_scores = {k: 15 if v else 0 for k, v in sections.items()}
+    base_score = sum(section_scores.values())  # max 60
 
-    # Keyword density
+    # Keyword density (max 25)
     resume_words = set(re.findall(r"\b[a-zA-Z]{4,}\b", text))
     overlap = jd_words & resume_words
-    match_ratio = len(overlap) / max(len(jd_words), 1)
-    keyword_score = min(int(match_ratio * 100), 25)
+    match_ratio = (len(overlap) / len(jd_words)) if jd_words else 0.6
+    keyword_score = min(int(round(match_ratio * 25)), 25)
 
-    total_score = base_score + keyword_score
+    # Structural & bullet quality signals (max 15)
+    struct_score = 0
+    if "\\begin{document}" in latex_source and "\\end{document}" in latex_source:
+        struct_score += 5
+    if len(latex_source) >= 800:
+        struct_score += 5
+    if ("\\resumeitem" in text or "\\item" in text) and re.search(r"\d+%|\d+x|\d+\+|\b\d+\b", text):
+        struct_score += 5
+
+    total_score = min(base_score + keyword_score + struct_score, 100)
     warnings = []
     if not sections["experience"]:
         warnings.append("Missing \\section{Experience} — critical ATS section")
     if not sections["education"]:
         warnings.append("Missing \\section{Education} — critical ATS section")
-    if match_ratio < 0.3:
+    if jd_words and match_ratio < 0.3:
         warnings.append("Low keyword overlap with job description (<30%)")
     if len(latex_source) < 500:
         warnings.append("Resume content seems very short — check template fill")
@@ -106,7 +115,7 @@ def fallback_ats_audit(
     missing_kw = list(jd_words - resume_words)[:10]
 
     return ATSAuditResult(
-        score=min(total_score + 25, 100),  # +25 base credibility
+        score=total_score,
         section_scores=section_scores,
         warnings=warnings,
         keyword_density={w: 1 for w in list(overlap)[:20]},

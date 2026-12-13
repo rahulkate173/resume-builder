@@ -25,6 +25,11 @@ from app.agents.jd_resume_pipeline import (
     resume_jd_pipeline_stream,
     run_jd_pipeline_stream,
 )
+from app.agents.resume_orchestrator import (
+    get_orchestrator_thread_state,
+    resume_orchestrator_hitl,
+    run_resume_orchestrator,
+)
 
 router = APIRouter(prefix="/api/v1/jd-resume", tags=["jd-resume"])
 
@@ -87,6 +92,8 @@ class JDResumeRequest(BaseModel):
     human_feedback:            str = Field(default="", max_length=2000)
     user_prompt:               str = Field(default="", max_length=2000)
     enable_hitl:               bool = False
+    hitl_approved:             Optional[bool] = None
+    sync_selected_to_supermemory: bool = True
 
     @field_validator("company_url", mode="before")
     @classmethod
@@ -104,10 +111,45 @@ class JDHitlResumeRequest(BaseModel):
     verified_company_info:     Optional[str] = Field(default=None, max_length=2000)
     selected_profile_projects: Optional[list[dict[str, Any]]] = None
     selected_github_repos:     Optional[list[dict[str, Any]]] = None
+    repo_search_query:         Optional[str] = Field(default=None, max_length=300)
+    search_different_repos:    bool = False
     selected_experience:       Optional[list[dict[str, Any]]] = None
     selected_skills:           Optional[list[str]] = None
     selected_languages:        Optional[list[str]] = None
     max_projects:              Optional[int] = Field(default=None, ge=0, le=6)
+
+
+class OrchestratorGenerateRequest(BaseModel):
+    role: str = Field(..., min_length=1, max_length=200)
+    url: Optional[str] = Field(default=None, max_length=512)
+    jd: str = Field(..., min_length=10, max_length=10000)
+    template: str = "auto"
+    company: str = ""
+    enable_hitl: bool = True
+    require_profile_sync_check: bool = True
+    max_projects: int = Field(default=2, ge=0, le=6)
+    max_revisions: int = Field(default=3, ge=1, le=5)
+
+    @field_validator("url", mode="before")
+    @classmethod
+    def validate_url(cls, value: Any) -> Optional[str]:
+        return _normalize_optional_company_url(value)
+
+
+class OrchestratorHitlResumeRequest(BaseModel):
+    thread_id: str = Field(..., min_length=1, max_length=128)
+    approved: bool = True
+    abort: bool = False
+    target: Optional[str] = None
+    human_feedback: str = Field(default="", max_length=2000)
+    user_prompt: str = Field(default="", max_length=2000)
+    template: Optional[str] = None
+    selected_github_repos: Optional[list[dict[str, Any]]] = None
+    selected_profile_projects: Optional[list[dict[str, Any]]] = None
+    selected_experience: Optional[list[dict[str, Any]]] = None
+    selected_skills: Optional[list[str]] = None
+    search_different_repos: Optional[bool] = None
+    repo_search_query: Optional[str] = None
 
 
 # ── POST /jd-resume/prepare (HITL pre-flight discovery) ───────────────────────
@@ -201,6 +243,8 @@ async def generate_jd_resume(
                 human_feedback=body.human_feedback,
                 user_prompt=body.user_prompt,
                 enable_hitl_interrupts=body.enable_hitl,
+                hitl_approved=body.hitl_approved,
+                sync_selected_to_supermemory=body.sync_selected_to_supermemory,
             ):
                 yield f"data: {json.dumps(step)}\n\n"
         except Exception as e:
@@ -240,6 +284,7 @@ async def resume_jd_resume_hitl(
         "abort": body.abort,
         "human_feedback": body.human_feedback,
         "user_prompt": body.user_prompt,
+        "search_different_repos": body.search_different_repos,
     }
     if body.template_key is not None:
         resume_payload["template_key"] = body.template_key
@@ -249,6 +294,8 @@ async def resume_jd_resume_hitl(
         resume_payload["selected_profile_projects"] = body.selected_profile_projects
     if body.selected_github_repos is not None:
         resume_payload["selected_github_repos"] = body.selected_github_repos
+    if body.repo_search_query is not None:
+        resume_payload["repo_search_query"] = body.repo_search_query
     if body.selected_experience is not None:
         resume_payload["selected_experience"] = body.selected_experience
     if body.selected_skills is not None:
@@ -278,3 +325,38 @@ async def resume_jd_resume_hitl(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/orchestrate")
+async def orchestrate_resume_generation(
+    body: OrchestratorGenerateRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Run the Resume Generation & LLMOps Orchestrator graph."""
+    return await run_resume_orchestrator(
+        user_id=current_user["sub"],
+        role=body.role,
+        url=body.url,
+        jd=body.jd,
+        template=body.template,
+        company=body.company,
+        enable_hitl=body.enable_hitl,
+        require_profile_sync_check=body.require_profile_sync_check,
+        max_projects=body.max_projects,
+        max_revisions=body.max_revisions,
+    )
+
+
+@router.post("/orchestrate/hitl/resume")
+async def resume_orchestrator_session(
+    body: OrchestratorHitlResumeRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Resume the HITL preview loop back to Ranker or Writer without re-running Profile Validation."""
+    saved = await get_orchestrator_thread_state(body.thread_id)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Orchestrator HITL session not found or expired.")
+    if saved.get("user_id") != current_user["sub"]:
+        raise HTTPException(status_code=403, detail="Not authorized to resume this session.")
+    decision = body.model_dump(exclude={"thread_id"}, exclude_none=True)
+    return await resume_orchestrator_hitl(thread_id=body.thread_id, decision=decision)

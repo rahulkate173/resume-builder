@@ -287,4 +287,71 @@ describe('JDResumePage Human-in-the-Loop verification', () => {
     expect(resumeSpy.mock.calls[0][0].thread_id).toBe('thread-fail-1')
     expect(resumeSpy.mock.calls[0][0].user_prompt).toBe('Add quantized throughput metrics from CloudCo')
   })
+
+  it('renders loading card with theme tokens, 0% empty progress bar, no empty steps box, and themed completion card', async () => {
+    let emitStep: ((step: Record<string, unknown>) => void) | undefined
+    let resolveStream!: (val: Record<string, unknown>) => void
+
+    vi.spyOn(jdResumeApi, 'streamGenerate').mockImplementation(
+      (_role, _company, _jd, onStep) => {
+        emitStep = onStep
+        return new Promise((resolve) => {
+          resolveStream = resolve
+        })
+      }
+    )
+
+    render(
+      <BrowserRouter>
+        <JDResumePage />
+      </BrowserRouter>
+    )
+
+    fireEvent.change(screen.getByLabelText(/job role/i), { target: { value: 'Backend Engineer' } })
+    fireEvent.change(screen.getByLabelText(/company name/i), { target: { value: 'Stripe' } })
+    fireEvent.change(screen.getByLabelText(/job description/i), {
+      target: { value: 'Build Python and FastAPI payment services.' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /skip review & generate directly/i }))
+
+    const loadingCard = await screen.findByTestId('pipeline-loading-card')
+    expect(loadingCard.className).toContain('bg-[var(--gf-surface)]')
+    expect(loadingCard.className).toContain('border-[var(--gf-line)]')
+    expect(loadingCard.querySelector('.skeleton')).toBeNull()
+
+    const fill = screen.getByTestId('pipeline-progress-fill')
+    expect(fill.style.width).toBe('0%')
+
+    // No empty steps container before any steps arrive
+    expect(screen.queryByText(/Tavily Web Search/i)).toBeNull()
+
+    // Progress updates smoothly to 45% with skipped web_search event
+    emitStep?.({
+      agent: 'web_search',
+      message: '⚠️ Web search skipped; using job description context for Stripe.',
+      percent: 45,
+      status: 'skipped',
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pipeline-progress-fill').style.width).toBe('45%')
+      expect(screen.getByText(/Web search skipped/i)).toBeTruthy()
+    })
+
+    resolveStream({
+      type: 'done',
+      resume_id: 'res-theme-1',
+      review_score: 89,
+      iterations: 1,
+      pdf_success: true,
+      repos_used: 2,
+      page_count: 1,
+    })
+
+    const summaryCard = await screen.findByTestId('pipeline-summary-card')
+    expect(summaryCard.className).toContain('bg-[var(--gf-surface)]')
+    expect(summaryCard.className).toContain('border-[var(--gf-line)]')
+    expect(screen.getByText(/1 page/i)).toBeTruthy()
+  })
 })

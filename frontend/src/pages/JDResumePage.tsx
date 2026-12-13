@@ -57,9 +57,26 @@ function StepStatusIcon({ status }: { status: StepStatus }) {
 }
 
 function stepStatusClasses(status: StepStatus) {
-  if (status === 'failed') return 'bg-red-500/5 border-red-500/25'
-  if (status === 'skipped' || status === 'running') return 'bg-amber-500/5 border-amber-500/25'
-  return 'bg-emerald-500/5 border-emerald-500/25'
+  if (status === 'failed') return 'bg-red-500/10 border-red-500/30'
+  if (status === 'skipped' || status === 'running') return 'bg-amber-500/10 border-amber-500/30'
+  return 'bg-emerald-500/10 border-emerald-500/30'
+}
+
+function mergePipelineStep(prev: PipelineStep[], nextStep: PipelineStep): PipelineStep[] {
+  if (nextStep.type === 'done') {
+    return prev
+  }
+  const runningIdx = prev.findIndex(
+    (item) => item.agent === nextStep.agent && item.status === 'running'
+  )
+  if (runningIdx !== -1) {
+    return prev.map((item, idx) => (idx === runningIdx ? nextStep : item))
+  }
+  const last = prev[prev.length - 1]
+  if (last && last.agent === nextStep.agent) {
+    return [...prev.slice(0, -1), nextStep]
+  }
+  return [...prev, nextStep]
 }
 
 export default function JDResumePage() {
@@ -93,6 +110,7 @@ export default function JDResumePage() {
   const [skillsText, setSkillsText]             = useState('')
   const [humanFeedback, setHumanFeedback]       = useState('')
   const [userPrompt, setUserPrompt]             = useState('')
+  const [reviewDraftBeforeVerify, setReviewDraftBeforeVerify] = useState(false)
   const [pausedThreadId, setPausedThreadId]     = useState<string | null>(null)
   const [pausedHitlPayload, setPausedHitlPayload] = useState<Record<string, unknown> | null>(null)
 
@@ -117,11 +135,23 @@ export default function JDResumePage() {
       const planRepos = Array.isArray(plan.chosen_github_repos)
         ? (plan.chosen_github_repos as JDGitHubRepoCandidate[])
         : []
+      const planCompanyInfo = String(plan.company_info || verifiedCompanyInfo || '')
+      if (!verifiedCompanyInfo.trim() && planCompanyInfo) {
+        setVerifiedCompanyInfo(planCompanyInfo)
+      }
+      if (!hitlData) {
+        setSelectedProfileIdx(planProjs.map((_, idx) => idx))
+        setSelectedRepoUrls(planRepos.map((r) => r.url || r.name))
+        setSelectedExpIdx(planExp.map((_, idx) => idx))
+        if (typeof plan.max_projects === 'number') {
+          setMaxProjects(Math.max(0, Math.min(6, plan.max_projects)))
+        }
+      }
       setHitlData((prev) => prev || {
         company: form.company,
         company_url: form.companyUrl,
         job_role: form.jobRole,
-        company_info: String(plan.company_info || verifiedCompanyInfo || ''),
+        company_info: planCompanyInfo,
         tavily_used: true,
         summary: String(plan.summary || ''),
         github_username: '',
@@ -172,13 +202,7 @@ export default function JDResumePage() {
           const s = received.type === 'error'
             ? { ...received, agent: 'pipeline', status: 'failed' as const }
             : received
-          setSteps((prev) => {
-            const last = prev[prev.length - 1]
-            if (last && last.agent === s.agent && s.type !== 'done') {
-              return [...prev.slice(0, -1), s]
-            }
-            return [...prev, s]
-          })
+          setSteps((prev) => mergePipelineStep(prev, s))
           if (typeof s.percent === 'number') setPercent(s.percent)
         },
         ctrl.signal,
@@ -205,6 +229,8 @@ export default function JDResumePage() {
     if (!pausedThreadId || !hitlData) return
     setRunning(true)
     setDone(false)
+    setSteps([])
+    setPercent(0)
     setFinalData(null)
 
     const ctrl = new AbortController()
@@ -243,7 +269,7 @@ export default function JDResumePage() {
           const s = received.type === 'error'
             ? { ...received, agent: 'pipeline', status: 'failed' as const }
             : received
-          setSteps((prev) => [...prev, s])
+          setSteps((prev) => mergePipelineStep(prev, s))
           if (typeof s.percent === 'number') setPercent(s.percent)
         },
         ctrl.signal,
@@ -401,6 +427,8 @@ export default function JDResumePage() {
       maxProjects,
       ...(humanFeedback.trim() ? { humanFeedback: humanFeedback.trim() } : {}),
       ...(userPrompt.trim() ? { userPrompt: userPrompt.trim() } : {}),
+      enableHitl: true,
+      hitlApproved: !reviewDraftBeforeVerify,
     })
   }
 
@@ -594,9 +622,13 @@ export default function JDResumePage() {
                     return
                   }
                   const cleanedUrl = form.companyUrl.trim()
-                  void startGeneration(cleanedUrl ? { companyUrl: cleanedUrl } : undefined)
+                  void startGeneration({
+                    ...(cleanedUrl ? { companyUrl: cleanedUrl } : {}),
+                    enableHitl: true,
+                    hitlApproved: true,
+                  })
                 }}
-                className="text-xs text-zinc-400 hover:text-white underline underline-offset-4 whitespace-nowrap"
+                className="text-xs text-[var(--gf-muted)] hover:text-[var(--gf-brand)] underline underline-offset-4 whitespace-nowrap"
               >
                 Skip review &amp; generate directly
               </button>
@@ -609,21 +641,33 @@ export default function JDResumePage() {
           <div className="space-y-5 animate-slide-up">
             {pausedHitlPayload && pausedHitlPayload.stage === 'verification_failed' && (
               <div className="card p-4 border-red-500/30 bg-red-500/10 space-y-1">
-                <p className="text-xs font-semibold uppercase tracking-wider text-red-300">
+                <p className="text-xs font-semibold uppercase tracking-wider text-red-400">
                   Verifier Agent Requested Content Verification
                 </p>
-                <p className="text-xs text-red-200">
+                <p className="text-xs text-[var(--gf-ink)]">
                   {String(pausedHitlPayload.feedback || pausedHitlPayload.generation_error || 'Resume verification failed. Review projects, work experience, skills, and retry with a new prompt.')}
                 </p>
               </div>
             )}
-            <div className="card p-6 space-y-4">
+            {pausedHitlPayload && pausedHitlPayload.stage === 'sample_review' && (
+              <div className="card p-4 border-[var(--gf-accent-border)] bg-[var(--gf-accent-soft)] space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--gf-accent)]">
+                  Draft LaTeX Review · Approve for ATS Verification or Refine
+                </p>
+                {typeof pausedHitlPayload.plain_text_preview === 'string' && pausedHitlPayload.plain_text_preview && (
+                  <pre className="text-[11px] font-mono text-[var(--gf-text)] bg-[var(--gf-surface)] border border-[var(--gf-line)] rounded-lg p-3 max-h-48 overflow-y-auto whitespace-pre-wrap">
+                    {pausedHitlPayload.plain_text_preview}
+                  </pre>
+                )}
+              </div>
+            )}
+            <div className="card bg-[var(--gf-surface)] border-[var(--gf-line)] p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400">
                     Human-in-the-Loop · Step 1 of 2
                   </span>
-                  <h2 className="text-lg font-bold text-white mt-0.5">
+                  <h2 className="text-lg font-bold text-[var(--gf-brand)] mt-0.5">
                     Verify Company Info
                   </h2>
                 </div>
@@ -683,7 +727,7 @@ export default function JDResumePage() {
               </div>
             </div>
 
-            <div className="card p-6 space-y-4">
+            <div className="card bg-[var(--gf-surface)] border-[var(--gf-line)] p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <span className="text-[10px] font-mono uppercase tracking-widest text-[var(--gf-accent)]">
@@ -693,13 +737,13 @@ export default function JDResumePage() {
                     <FolderGit2 className="w-4 h-4 text-[var(--gf-accent)]" />
                     Select Projects for Resume
                   </h2>
-                  <p className="text-xs text-zinc-500 mt-0.5">
+                  <p className="text-xs text-[var(--gf-muted)] mt-0.5">
                     Untick existing projects or pick fetched GitHub repositories up to your max limit.
                   </p>
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <label htmlFor="hitl-max-projects" className="text-xs text-zinc-400 whitespace-nowrap">
+                  <label htmlFor="hitl-max-projects" className="text-xs text-[var(--gf-muted)] whitespace-nowrap">
                     Max projects:
                   </label>
                   <input
@@ -711,16 +755,32 @@ export default function JDResumePage() {
                     onChange={(e) => handleMaxProjectsChange(Number.parseInt(e.target.value || '0', 10))}
                     className="input w-16 py-1.5 px-2 text-center font-mono text-xs"
                   />
-                  <span className="text-xs font-mono px-2.5 py-1 rounded-full border border-white/10 bg-white/5 text-zinc-300">
+                  <span className="text-xs font-mono px-2.5 py-1 rounded-full border border-[var(--gf-line)] bg-[var(--gf-surface-soft)] text-[var(--gf-text)]">
                     {totalSelectedProjects} / {maxProjects} selected
                   </span>
                 </div>
               </div>
 
+              {pausedThreadId && (
+                <div>
+                  <label htmlFor="hitl-template" className="label">Resume Format</label>
+                  <select
+                    id="hitl-template"
+                    className="input text-xs"
+                    value={form.templateKey}
+                    onChange={(e) => setForm({ ...form, templateKey: e.target.value })}
+                  >
+                    {RESUME_TEMPLATES.map(({ key, label, tag }) => (
+                      <option key={key} value={key}>{label} ({tag})</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Saved Profile Projects */}
               {hitlData.profile_projects.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--gf-muted)]">
                     Saved Profile Projects
                   </p>
                   <div className="space-y-2">
@@ -734,8 +794,8 @@ export default function JDResumePage() {
                             checked
                               ? 'border-emerald-500/40 bg-emerald-500/5'
                               : disabled
-                                ? 'border-white/5 bg-white/5 opacity-55 cursor-not-allowed'
-                                : 'border-white/10 bg-white/5 hover:border-white/20'
+                                ? 'border-[var(--gf-line)] bg-[var(--gf-surface-soft)] opacity-55 cursor-not-allowed'
+                                : 'border-[var(--gf-line)] bg-[var(--gf-surface-soft)] hover:border-[var(--gf-control)]'
                           }`}
                         >
                           <input
@@ -747,13 +807,13 @@ export default function JDResumePage() {
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-semibold text-white">{proj.name || 'Untitled Project'}</span>
+                              <span className="text-sm font-semibold text-[var(--gf-brand)]">{proj.name || 'Untitled Project'}</span>
                               {proj.tech_stack && (
-                                <span className="text-[11px] font-mono text-zinc-400">{proj.tech_stack}</span>
+                                <span className="text-[11px] font-mono text-[var(--gf-muted)]">{proj.tech_stack}</span>
                               )}
                             </div>
                             {proj.bullets && proj.bullets.length > 0 && (
-                              <p className="text-xs text-zinc-500 mt-1 line-clamp-2">{proj.bullets[0]}</p>
+                              <p className="text-xs text-[var(--gf-text)] mt-1 line-clamp-2">{proj.bullets[0]}</p>
                             )}
                           </div>
                         </label>
@@ -766,7 +826,7 @@ export default function JDResumePage() {
               {/* Fetched GitHub Repositories */}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--gf-muted)]">
                     Fetched GitHub Repositories {hitlData.github_username ? `(@${hitlData.github_username})` : ''}
                   </p>
                   <div className="flex items-center gap-3">
@@ -794,7 +854,7 @@ export default function JDResumePage() {
                 )}
 
                 {hitlData.github_repos.length === 0 ? (
-                  <p className="text-xs text-zinc-500 p-3 rounded-lg border border-white/10 bg-white/5">
+                  <p className="text-xs text-[var(--gf-muted)] p-3 rounded-lg border border-[var(--gf-line)] bg-[var(--gf-surface-soft)]">
                     {hitlData.github_username
                       ? hitlData.github_fetch_error || 'No public non-fork repositories found.'
                       : 'Add your GitHub username on your Profile page to fetch repositories.'}
@@ -812,8 +872,8 @@ export default function JDResumePage() {
                             checked
                               ? 'border-emerald-500/40 bg-emerald-500/5'
                               : disabled
-                                ? 'border-white/5 bg-white/5 opacity-55 cursor-not-allowed'
-                                : 'border-white/10 bg-white/5 hover:border-white/20'
+                                ? 'border-[var(--gf-line)] bg-[var(--gf-surface-soft)] opacity-55 cursor-not-allowed'
+                                : 'border-[var(--gf-line)] bg-[var(--gf-surface-soft)] hover:border-[var(--gf-control)]'
                           }`}
                         >
                           <input
@@ -825,14 +885,14 @@ export default function JDResumePage() {
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-semibold text-white">{repo.name}</span>
+                              <span className="text-sm font-semibold text-[var(--gf-brand)]">{repo.name}</span>
                               {repo.private && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-300">
+                                <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-500/30 text-violet-400">
                                   <Lock className="w-2.5 h-2.5" /> Private
                                 </span>
                               )}
                               {repo.language && (
-                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-zinc-400">
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--gf-surface)] border border-[var(--gf-line)] text-[var(--gf-muted)]">
                                   {repo.language}
                                 </span>
                               )}
@@ -848,7 +908,7 @@ export default function JDResumePage() {
                               )}
                             </div>
                             {(repo.description || repo.context_summary) && (
-                              <p className="text-xs text-zinc-500 mt-1">
+                              <p className="text-xs text-[var(--gf-text)] mt-1">
                                 {repo.description || repo.context_summary}
                               </p>
                             )}
@@ -862,8 +922,8 @@ export default function JDResumePage() {
 
               {/* Work Experience & Skills Review */}
               {hitlData.profile_experience && hitlData.profile_experience.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-white/10">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                <div className="space-y-2 pt-2 border-t border-[var(--gf-line)]">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[var(--gf-muted)]">
                     Work Experience
                   </p>
                   <div className="space-y-2">
@@ -875,7 +935,7 @@ export default function JDResumePage() {
                           className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
                             checked
                               ? 'border-emerald-500/40 bg-emerald-500/5'
-                              : 'border-white/10 bg-white/5 hover:border-white/20'
+                              : 'border-[var(--gf-line)] bg-[var(--gf-surface-soft)] hover:border-[var(--gf-control)]'
                           }`}
                         >
                           <input
@@ -886,15 +946,15 @@ export default function JDResumePage() {
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-semibold text-white">
+                              <span className="text-sm font-semibold text-[var(--gf-brand)]">
                                 {exp.role || 'Role'} @ {exp.company || 'Company'}
                               </span>
                               {exp.duration && (
-                                <span className="text-[11px] font-mono text-zinc-400">{exp.duration}</span>
+                                <span className="text-[11px] font-mono text-[var(--gf-muted)]">{exp.duration}</span>
                               )}
                             </div>
                             {exp.bullets && exp.bullets.length > 0 && (
-                              <p className="text-xs text-zinc-500 mt-1 line-clamp-2">{exp.bullets[0]}</p>
+                              <p className="text-xs text-[var(--gf-text)] mt-1 line-clamp-2">{exp.bullets[0]}</p>
                             )}
                           </div>
                         </label>
@@ -905,7 +965,7 @@ export default function JDResumePage() {
               )}
 
               {(hitlData.profile_skills && hitlData.profile_skills.length > 0) || skillsText ? (
-                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                <div className="space-y-1.5 pt-2 border-t border-[var(--gf-line)]">
                   <label htmlFor="hitl-skills" className="label">
                     Skills to Highlight (comma-separated)
                   </label>
@@ -921,10 +981,10 @@ export default function JDResumePage() {
               ) : null}
 
               {/* Human Feedback & Custom LaTeX Build Prompt */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-white/10">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--gf-line)]">
                 <div>
                   <label htmlFor="hitl-human-feedback" className="label">
-                    Human Feedback <span className="text-zinc-500 font-normal">(optional)</span>
+                    Human Feedback <span className="text-[var(--gf-muted)] font-normal">(optional)</span>
                   </label>
                   <textarea
                     id="hitl-human-feedback"
@@ -937,7 +997,7 @@ export default function JDResumePage() {
                 </div>
                 <div>
                   <label htmlFor="hitl-user-prompt" className="label">
-                    Prompt for Building Resume in LaTeX <span className="text-zinc-500 font-normal">(optional)</span>
+                    Prompt for Building Resume in LaTeX <span className="text-[var(--gf-muted)] font-normal">(optional)</span>
                   </label>
                   <textarea
                     id="hitl-user-prompt"
@@ -949,6 +1009,32 @@ export default function JDResumePage() {
                   />
                 </div>
               </div>
+
+              {!pausedThreadId && (
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <span className="text-xs text-[var(--gf-text)]">
+                    Pause to review generated LaTeX draft before final Groq + MCP ATS verification
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={reviewDraftBeforeVerify}
+                    aria-label="Pause to review generated LaTeX draft before final Groq + MCP ATS verification"
+                    onClick={() => setReviewDraftBeforeVerify((v) => !v)}
+                    className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full border transition-colors ${
+                      reviewDraftBeforeVerify
+                        ? 'bg-[var(--gf-accent)] border-[var(--gf-accent)]'
+                        : 'bg-[var(--gf-surface-soft)] border-[var(--gf-control)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        reviewDraftBeforeVerify ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-3 pt-2">
                 <button
@@ -976,15 +1062,18 @@ export default function JDResumePage() {
 
         {/* Pipeline Running */}
         {running && (
-          <div className="card p-6 animate-slide-up">
+          <div
+            data-testid="pipeline-loading-card"
+            className="card bg-[var(--gf-surface)] border-[var(--gf-line)] text-[var(--gf-ink)] p-6 animate-slide-up"
+          >
             {/* Progress bar */}
-            <div className="mb-5">
+            <div className={steps.length > 0 ? 'mb-5' : ''}>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-sm font-semibold text-white">
+                <span className="text-sm font-semibold text-[var(--gf-brand)]">
                   Building your resume…
                 </span>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-mono text-zinc-400">{percent}%</span>
+                  <span className="text-xs font-mono text-[var(--gf-muted)]">{percent}%</span>
                   <button
                     onClick={handleCancel}
                     className="btn-ghost text-xs py-1 px-2 text-red-400 hover:text-red-300"
@@ -993,49 +1082,59 @@ export default function JDResumePage() {
                   </button>
                 </div>
               </div>
-              <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+              <div
+                role="progressbar"
+                aria-valuenow={Math.max(0, Math.min(100, percent))}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="w-full h-2 rounded-full overflow-hidden bg-[var(--gf-surface-soft)] border border-[var(--gf-line)]"
+              >
                 <div
-                  className="h-full bg-gradient-to-r from-violet-500 to-cyan-500 rounded-full transition-all duration-700"
-                  style={{ width: `${percent}%` }}
+                  data-testid="pipeline-progress-fill"
+                  className="h-full bg-[var(--gf-accent)] rounded-full transition-all duration-500"
+                  style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
                 />
               </div>
             </div>
 
             {/* Steps */}
-            <div className="space-y-2">
-              {steps.map((step, i) => {
-                const meta = AGENT_META[step.agent] || { label: step.agent }
-                const isLast = i === steps.length - 1
-                const status = getStepStatus(step, running, isLast)
-                return (
-                  <div
-                    key={i}
-                    className={`flex items-start gap-3 p-3 rounded-lg border text-sm transition-all duration-300 ${stepStatusClasses(status)}`}
-                  >
-                    <StepStatusIcon status={status} />
-                    <div className="min-w-0">
-                      <span className="font-mono text-[10px] uppercase tracking-wider mr-2 text-zinc-400">
-                        {meta.label}
-                      </span>
-                      <span className="text-zinc-300">{step.message}</span>
-                      {step.data && Object.keys(step.data).length > 0 && (
-                        <div className="mt-1 text-[11px] text-zinc-600 font-mono">
-                          {JSON.stringify(step.data).slice(0, 120)}
-                        </div>
-                      )}
+            {steps.length > 0 && (
+              <div className="space-y-2">
+                {steps.map((step, i) => {
+                  const meta = AGENT_META[step.agent] || { label: step.agent }
+                  const isLast = i === steps.length - 1
+                  const status = getStepStatus(step, running, isLast)
+                  return (
+                    <div
+                      key={i}
+                      className={`flex items-start gap-3 p-3 rounded-lg border text-sm transition-all duration-300 ${stepStatusClasses(status)}`}
+                    >
+                      <StepStatusIcon status={status} />
+                      <div className="min-w-0">
+                        <span className="font-mono text-[10px] uppercase tracking-wider mr-2 text-[var(--gf-muted)]">
+                          {meta.label}
+                        </span>
+                        <span className="text-[var(--gf-ink)]">{step.message}</span>
+                        {step.data && Object.keys(step.data).length > 0 && (
+                          <div className="mt-1 text-[11px] text-[var(--gf-muted)] font-mono">
+                            {JSON.stringify(step.data).slice(0, 120)}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )
-              })}
-              {/* Shimmer placeholder */}
-              <div className="skeleton h-10 rounded-lg opacity-30" />
-            </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         )}
 
         {/* Done State */}
         {done && finalData && finalData.type !== 'error' && (
-          <div className="card p-6 animate-slide-up">
+          <div
+            data-testid="pipeline-summary-card"
+            className="card bg-[var(--gf-surface)] border-[var(--gf-line)] text-[var(--gf-ink)] p-6 animate-slide-up"
+          >
             {/* Success header */}
             <div className="flex items-center gap-3 mb-6">
               <div className="w-10 h-10 rounded-full bg-emerald-500/10 border border-emerald-500/30
@@ -1043,10 +1142,13 @@ export default function JDResumePage() {
                 <CheckCircle2 className="w-5 h-5 text-emerald-400" />
               </div>
               <div>
-                <h2 className="font-bold text-white">Resume Generated!</h2>
-                <p className="text-zinc-500 text-xs">
+                <h2 className="font-bold text-[var(--gf-brand)]">Resume Generated!</h2>
+                <p className="text-[var(--gf-muted)] text-xs">
                   {finalData.iterations as number} iteration{(finalData.iterations as number) !== 1 ? 's' : ''},&nbsp;
                   {finalData.repos_used as number} GitHub repo{(finalData.repos_used as number) !== 1 ? 's' : ''} used
+                  {typeof finalData.page_count === 'number' && finalData.page_count > 0
+                    ? ` · ${finalData.page_count} page${finalData.page_count !== 1 ? 's' : ''}`
+                    : ''}
                 </p>
               </div>
               <div className="ml-auto">
@@ -1055,31 +1157,33 @@ export default function JDResumePage() {
                   (finalData.review_score as number) >= 60 ? 'text-amber-400' : 'text-red-400'
                 }`}>
                   {finalData.review_score as number}
-                  <span className="text-xs text-zinc-600">/100</span>
+                  <span className="text-xs text-[var(--gf-muted)]">/100</span>
                 </div>
-                <div className="text-[10px] text-zinc-600 text-right">review score</div>
+                <div className="text-[10px] text-[var(--gf-muted)] text-right">review score</div>
               </div>
             </div>
 
             {/* Completed steps summary */}
-            <div className="mb-6 space-y-1.5">
-              {steps.filter((s) => s.type !== 'done').map((step, i) => {
-                const status = getStepStatus(step, false, false)
-                return (
-                  <div key={i} className={`flex items-center gap-2 text-xs ${
-                    status === 'failed' ? 'text-red-400' :
-                    status === 'skipped' ? 'text-amber-400' : 'text-emerald-400'
-                  }`}>
-                    <StepStatusIcon status={status} />
-                    <span className="text-zinc-500">{step.message}</span>
-                  </div>
-                )
-              })}
-            </div>
+            {steps.filter((s) => s.type !== 'done').length > 0 && (
+              <div className="mb-6 space-y-1.5">
+                {steps.filter((s) => s.type !== 'done').map((step, i) => {
+                  const status = getStepStatus(step, false, false)
+                  return (
+                    <div key={i} className={`flex items-center gap-2 text-xs ${
+                      status === 'failed' ? 'text-red-400' :
+                      status === 'skipped' ? 'text-amber-400' : 'text-emerald-400'
+                    }`}>
+                      <StepStatusIcon status={status} />
+                      <span className="text-[var(--gf-text)]">{step.message}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
 
             {/* PDF status banner */}
             {finalData.pdf_success === false && (
-              <div className="flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300 mb-2">
+              <div className="flex items-center gap-2 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-400 mb-4">
                 <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
                 PDF compile issue — clicking Download will attempt recompilation.
               </div>
@@ -1118,12 +1222,12 @@ export default function JDResumePage() {
 
         {/* Error state */}
         {done && finalData?.type === 'error' && (
-          <div className="card p-6 border-red-500/30 bg-red-500/5 animate-slide-up">
+          <div className="card bg-[var(--gf-surface)] border-red-500/30 text-[var(--gf-ink)] p-6 animate-slide-up">
             <div className="flex items-center gap-3 mb-4">
               <AlertCircle className="w-5 h-5 text-red-400" />
-              <h2 className="font-bold text-white">Pipeline Failed</h2>
+              <h2 className="font-bold text-[var(--gf-brand)]">Pipeline Failed</h2>
             </div>
-            <p className="text-zinc-400 text-sm mb-4">{finalData.message as string}</p>
+            <p className="text-[var(--gf-text)] text-sm mb-4">{finalData.message as string}</p>
             {steps.filter((step) => step.status === 'failed').map((step, index) => (
               <div key={index} className="flex items-center gap-2 text-sm text-red-400 mb-4">
                 <StepStatusIcon status="failed" />

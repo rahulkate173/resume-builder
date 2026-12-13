@@ -141,13 +141,13 @@ async def test_supermemory_upsert_search_and_delete(monkeypatch):
             recorded_calls.append(("POST", url, json))
             if url.endswith("/v3/documents"):
                 return _FakeResponse(200, {"id": "doc-1", "status": "queued"})
-            if url.endswith("/v4/search"):
+            if url.endswith("/v3/search"):
                 return _FakeResponse(
                     200,
                     {
                         "results": [
                             {
-                                "customId": "u-1:alice/rag-agent",
+                                "customId": "u-1:alice__rag-agent",
                                 "similarity": 0.91,
                                 "memory": "Project: rag-agent | Stars: 42 | Last Updated: 2026-12-01T00:00:00Z | Stack: Python, LangGraph\nSummary: Multi-agent RAG pipeline built with LangGraph.",
                                 "metadata": {
@@ -193,7 +193,7 @@ async def test_supermemory_upsert_search_and_delete(monkeypatch):
     method, url, payload = recorded_calls[0]
     assert method == "POST"
     assert url == "https://api.supermemory.ai/v3/documents"
-    assert payload["customId"] == "u-1:alice/rag-agent"
+    assert payload["customId"] == "u-1:alice__rag-agent"
     assert payload["containerTags"] == ["user:u-1", "github_repo"]
     assert payload["metadata"]["has_readme"] is True
     assert payload["metadata"]["stars"] == 42
@@ -351,10 +351,11 @@ async def test_github_sync_noise_gate_delta_skip_and_disconnect_cleanup(client, 
     assert body1["skipped_noise"] == 3
     assert body1["skipped_no_artifacts"] == 1
     assert body1["skipped_unchanged"] == 0
-    assert upserted_ids == [f"{uid}:sync-dev/valid-private-ml"]
+    assert upserted_ids == [f"{uid}:sync-dev__valid-private-ml"]
 
     profile_doc = await get_db().profiles.find_one({"user_id": uid})
     assert profile_doc["github_sync_state"]["sync-dev/valid-private-ml"]["pushed_at"] == "2026-12-05T10:00:00Z"
+    assert profile_doc["github_sync_state"]["sync-dev/valid-private-ml"]["supermemory_synced"] is True
     assert len(profile_doc["github_synced_repos"]) == 1
 
     # Second sync with same pushed_at -> delta check skips valid-private-ml!
@@ -366,6 +367,17 @@ async def test_github_sync_noise_gate_delta_skip_and_disconnect_cleanup(client, 
     assert body2["synced"] == 0
     assert body2["skipped_unchanged"] == 1
     assert upserted_ids == []
+    assert not any("valid-private-ml" in call for call in artifact_calls)
+
+    # If supermemory_synced was False in DB, re-sync backfills Supermemory without re-fetching GitHub artifacts
+    await get_db().profiles.update_one(
+        {"user_id": uid},
+        {"$set": {"github_sync_state.sync-dev/valid-private-ml.supermemory_synced": False}},
+    )
+    sync3 = await client.post("/api/v1/profiles/github/sync", headers=headers)
+    assert sync3.status_code == 200
+    assert sync3.json()["supermemory_upserted"] == 1
+    assert upserted_ids == [f"{uid}:sync-dev__valid-private-ml"]
     assert not any("valid-private-ml" in call for call in artifact_calls)
 
     # Disconnect via DELETE /api/v1/auth/github -> wipes profile cache + deletes Supermemory docs

@@ -27,7 +27,7 @@ EXECUTIVE_MONOCHROME = r"""
 \usepackage{tabularx}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
-\setlist[itemize]{topsep=1pt,itemsep=1pt,parsep=0pt,partopsep=0pt}
+\setlist[itemize]{topsep=1pt,itemsep=0pt,parsep=0pt,partopsep=0pt}
 \input{glyphtounicode}
 
 \pagestyle{fancy}
@@ -64,10 +64,10 @@ EXECUTIVE_MONOCHROME = r"""
 }
 \newcommand{\resumeSubItem}[1]{\resumeItem{#1}}
 \renewcommand\labelitemii{$\vcenter{\hbox{\tiny$\bullet$}}$}
-\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}, topsep=2pt, itemsep=3pt, parsep=0pt, partopsep=0pt]}
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}, topsep=1pt, itemsep=2pt, parsep=0pt, partopsep=0pt]}
 \newcommand{\resumeSubHeadingListEnd}{\end{itemize}\vspace{1pt}}
-\newcommand{\resumeItemListStart}{\begin{itemize}[leftmargin=0.18in, topsep=1pt, itemsep=1pt, parsep=0pt, partopsep=0pt]}
-\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{2pt}}
+\newcommand{\resumeItemListStart}{\begin{itemize}[leftmargin=0.18in, topsep=1pt, itemsep=0pt, parsep=0pt, partopsep=0pt]}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{1pt}}
 
 \begin{document}
 
@@ -120,10 +120,9 @@ EXECUTIVE_MONOCHROME = r"""
 MODERN_TECH_MINIMAL = r"""
 \documentclass[10pt,letterpaper]{article}
 
-\usepackage[margin=0.6in]{geometry}
+\usepackage[top=0.45in, bottom=0.45in, left=0.5in, right=0.5in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
-\usepackage{parskip}
 \usepackage{enumitem}
 \usepackage[hidelinks]{hyperref}
 \usepackage{xcolor}
@@ -132,9 +131,11 @@ MODERN_TECH_MINIMAL = r"""
 \definecolor{accent}{HTML}{111111}
 \definecolor{muted}{HTML}{555555}
 
-\titleformat{\section}{\large\bfseries\color{accent}}{}{0em}{}[\vspace{1pt}\rule{\linewidth}{0.5pt}\vspace{2pt}]
-\setlist[itemize]{leftmargin=*, topsep=2pt, itemsep=1pt}
-\newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par\vspace{2pt}}
+\setlength{\parindent}{0pt}
+\titleformat{\section}{\normalsize\bfseries\color{accent}}{}{0em}{}[\vspace{1pt}\rule{\linewidth}{0.5pt}\vspace{1pt}]
+\titlespacing*{\section}{0pt}{5pt}{2pt}
+\setlist[itemize]{leftmargin=*, topsep=1pt, itemsep=0pt, parsep=0pt, partopsep=0pt}
+\newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par\vspace{1pt}}
 \newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par\vspace{1pt}}
 \newcommand{\resumeItemListStart}{\begin{itemize}}
 \newcommand{\resumeItem}[1]{\item #1}
@@ -150,9 +151,9 @@ MODERN_TECH_MINIMAL = r"""
 \href{{{GITHUB}}}{\texttt{GitHub}}
 {{EXTRA_LINKS}}
 
-\vspace{4pt}
+\vspace{2pt}
 \hrule
-\vspace{6pt}
+\vspace{3pt}
 
 {{PROFESSIONAL_SUMMARY_SECTION}}
 
@@ -181,20 +182,20 @@ MODERN_TECH_MINIMAL = r"""
 # ══════════════════════════════════════════════════════════════════════════════
 
 CLASSIC_SERIF_ACADEMIC = r"""
-\documentclass[12pt,letterpaper]{article}
+\documentclass[10pt,letterpaper]{article}
 
-\usepackage[margin=1in]{geometry}
+\usepackage[top=0.45in, bottom=0.45in, left=0.5in, right=0.5in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{mathptmx}
 \usepackage{enumitem}
 \usepackage[hidelinks]{hyperref}
 \usepackage{titlesec}
-\usepackage{parskip}
 
-\titleformat{\section}{\large\bfseries\scshape}{}{0em}{}[\rule{\linewidth}{0.4pt}]
+\titleformat{\section}{\normalsize\bfseries\scshape}{}{0em}{}[\rule{\linewidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{5pt}{2pt}
 \setlength{\parindent}{0pt}
-\setlist[itemize]{leftmargin=1.5em, topsep=2pt, itemsep=1pt}
-\newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par\vspace{2pt}}
+\setlist[itemize]{leftmargin=1.4em, topsep=1pt, itemsep=0pt, parsep=0pt, partopsep=0pt}
+\newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par\vspace{1pt}}
 \newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par\vspace{1pt}}
 \newcommand{\resumeItemListStart}{\begin{itemize}}
 \newcommand{\resumeItem}[1]{\item #1}
@@ -204,12 +205,12 @@ CLASSIC_SERIF_ACADEMIC = r"""
 \pagestyle{empty}
 
 \begin{center}
-{\huge\scshape\bfseries {{NAME}}}\\[4pt]
-{{PHONE}} $\cdot$ \href{mailto:{{EMAIL}}}{{{EMAIL}}} $\cdot$
+{\LARGE\scshape\bfseries {{NAME}}}\\[2pt]
+\small {{PHONE}} $\cdot$ \href{mailto:{{EMAIL}}}{{{EMAIL}}} $\cdot$
 \href{{{LINKEDIN}}}{LinkedIn} $\cdot$
 \href{{{GITHUB}}}{GitHub}{{EXTRA_LINKS}}\\
 \end{center}
-\vspace{6pt}
+\vspace{2pt}
 
 {{PROFESSIONAL_SUMMARY_SECTION}}
 
@@ -240,7 +241,7 @@ CLASSIC_SERIF_ACADEMIC = r"""
 COMPACT_TWO_COLUMN = r"""
 \documentclass[10pt,letterpaper]{article}
 
-\usepackage[margin=0.5in]{geometry}
+\usepackage[top=0.45in, bottom=0.45in, left=0.5in, right=0.5in]{geometry}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{multicol}
@@ -251,7 +252,8 @@ COMPACT_TWO_COLUMN = r"""
 \definecolor{sidebar}{HTML}{F5F5F5}
 
 \titleformat{\section}{\normalsize\bfseries\uppercase}{}{0em}{}[\vspace{1pt}\rule{\linewidth}{0.3pt}]
-\setlist[itemize]{leftmargin=*, nosep, topsep=0pt}
+\titlespacing*{\section}{0pt}{4pt}{2pt}
+\setlist[itemize]{leftmargin=*, topsep=1pt, itemsep=0pt, parsep=0pt, partopsep=0pt}
 \newcommand{\resumeSubheading}[4]{\noindent\textbf{#3}\hfill #2\\\textit{#1}\hfill\textit{#4}\par}
 \newcommand{\resumeProjectHeading}[2]{\noindent #1\hfill #2\par}
 \newcommand{\resumeItemListStart}{\begin{itemize}}

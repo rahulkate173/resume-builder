@@ -6,6 +6,7 @@ Gracefully degrades to no-op / empty results if Supermemory is unconfigured or u
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Optional
 
@@ -19,6 +20,21 @@ from app.services.secrets_service import (
     get_effective_supermemory_api_key,
     resolve_user_supermemory_context,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def _sanitize_custom_id(user_id: str, full_name: str) -> str:
+    """
+    Supermemory /v3/documents customId only allows alphanumeric, hyphens, underscores, and colons.
+    Convert `/` in `owner/repo` to `__` and replace any other disallowed characters with `_`.
+    """
+    raw = f"{user_id}:{full_name.replace('/', '__')}"
+    return re.sub(r"[^A-Za-z0-9_:-]", "_", raw)
+
+
+def _strip_client_cls_from_trace(inputs: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in inputs.items() if k != "client_cls"}
 
 
 async def _resolve_api_key(user_id: Optional[str]) -> Optional[str]:
@@ -41,7 +57,11 @@ def _extract_summary_from_content(content: str) -> str:
     return content.strip()
 
 
-@traceable(name="supermemory_upsert_repo", run_type="tool")
+@traceable(
+    name="supermemory_upsert_repo",
+    run_type="tool",
+    process_inputs=_strip_client_cls_from_trace,
+)
 async def upsert_repo_memory(
     user_id: str,
     repo: dict[str, Any],
@@ -82,7 +102,7 @@ async def upsert_repo_memory(
     )
 
     payload = {
-        "customId": f"{user_id}:{full_name}",
+        "customId": _sanitize_custom_id(user_id, full_name),
         "containerTags": [f"user:{user_id}", "github_repo"],
         "metadata": {
             "repo_name": name,
@@ -111,12 +131,24 @@ async def upsert_repo_memory(
                 f"{settings.supermemory_base_url}/v3/documents",
                 json=payload,
             )
+            if not (200 <= resp.status_code < 300):
+                logger.warning(
+                    "Supermemory upsert failed (%s) for %s: %s",
+                    resp.status_code,
+                    full_name,
+                    getattr(resp, "text", "")[:200],
+                )
             return 200 <= resp.status_code < 300
-    except Exception:
+    except Exception as exc:
+        logger.warning("Supermemory upsert error for %s: %s", full_name, exc)
         return False
 
 
-@traceable(name="supermemory_search_repos", run_type="retriever")
+@traceable(
+    name="supermemory_search_repos",
+    run_type="retriever",
+    process_inputs=_strip_client_cls_from_trace,
+)
 async def search_relevant_repos(
     user_id: str,
     jd_query: str,
@@ -125,7 +157,7 @@ async def search_relevant_repos(
     client_cls: Any = None,
 ) -> list[dict[str, Any]]:
     """
-    Search Supermemory (`POST /v4/search`) scoped to `user:<user_id>` and `github_repo`,
+    Search Supermemory (`POST /v3/search`) scoped to `user:<user_id>` and `github_repo`,
     returning up to `limit` ranked project contexts with metadata.
     Returns `[]` cleanly when unconfigured or on error.
     """
@@ -150,13 +182,20 @@ async def search_relevant_repos(
             },
         ) as client:
             resp = await client.post(
-                f"{settings.supermemory_base_url}/v4/search",
+                f"{settings.supermemory_base_url}/v3/search",
                 json=payload,
             )
             if resp.status_code < 200 or resp.status_code >= 300:
+                logger.warning(
+                    "Supermemory search failed (%s) for user %s: %s",
+                    resp.status_code,
+                    user_id,
+                    getattr(resp, "text", "")[:200],
+                )
                 return []
             data = resp.json()
-    except Exception:
+    except Exception as exc:
+        logger.warning("Supermemory search error for user %s: %s", user_id, exc)
         return []
 
     raw_items: list[Any]
@@ -191,8 +230,10 @@ async def search_relevant_repos(
         )
 
         full_name = str(meta.get("full_name") or "").strip()
-        if not full_name and isinstance(item.get("customId"), str) and ":" in item["customId"]:
-            full_name = item["customId"].split(":", 1)[1].strip()
+        if not full_name:
+            raw_doc_id = item.get("customId") or item.get("documentId") or ""
+            if isinstance(raw_doc_id, str) and ":" in raw_doc_id:
+                full_name = raw_doc_id.split(":", 1)[1].strip().replace("__", "/")
         name = str(meta.get("repo_name") or (full_name.split("/")[-1] if full_name else "")).strip()
         if not name:
             continue
