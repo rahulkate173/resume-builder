@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧠 AI Resume Builder — BuildCV v2
+# 🧠 buildCV
 
 **Build tailored, ATS-optimized 1-page technical resumes in minutes from your uploaded resume, GitHub repositories, LinkedIn profile, and any target job description.**
 
@@ -18,16 +18,6 @@
 </div>
 
 ---
-
-### 📸 Preview
-
-<div align="center">
-
-| System Flow | GitHub OAuth & Verification | UI Workspace Preview |
-|---|---|---|
-| ![System Flow Diagram](assests/system-flow-diagram.png) | ![GitHub OAuth Proof](assests/github-oauth-proof.png) | *UI workspace screenshots coming soon — add captures under `assests/`* |
-
-</div>
 
 ---
 
