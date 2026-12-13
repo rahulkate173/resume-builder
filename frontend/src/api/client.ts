@@ -478,6 +478,7 @@ export interface JDHITLOptions {
   humanFeedback?: string
   userPrompt?: string
   enableHitl?: boolean
+  hitlApproved?: boolean
 }
 
 export interface JDHitlResumePayload {
@@ -586,6 +587,9 @@ export const jdResumeApi = {
       }
       if (hitlOptions.enableHitl !== undefined) {
         payload.enable_hitl = hitlOptions.enableHitl
+      }
+      if (hitlOptions.hitlApproved !== undefined) {
+        payload.hitl_approved = hitlOptions.hitlApproved
       }
     }
     const resp = await fetch(`${API_BASE_URL}/jd-resume/generate`, {

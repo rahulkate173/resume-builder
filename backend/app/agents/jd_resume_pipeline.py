@@ -24,8 +24,12 @@ Implements the full multi-agent orchestration architecture:
 
 from __future__ import annotations
 
+import asyncio
 import base64
+from collections import OrderedDict
 import json
+import logging
+import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -39,8 +43,12 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from app.agents.fallback import fallback_parse_jd
 from app.agents.llm import invoke_chat
-from app.agents.verifier_agent import verify_resume_with_groq_agent
+from app.agents.verifier_agent import (
+    compute_resume_evals,
+    verify_resume_with_groq_agent,
+)
 from app.core.config import get_settings
 from app.core.langsmith import (
     build_langgraph_trace_config,
@@ -53,6 +61,7 @@ from app.services.ats_mcp_service import (
     ATS_SCORE_THRESHOLD,
     SIMILARITY_SCORE_THRESHOLD,
     evaluate_resume_with_ats_mcp,
+    extract_plain_text_from_latex,
 )
 from app.services.github_mcp_service import fetch_github_repos
 from app.services.github_oauth_service import (
@@ -63,7 +72,7 @@ from app.services.github_oauth_service import (
 )
 from app.services.github_sync_service import sync_selected_repos_to_memory
 from app.services.latex_templates import get_template, get_template_names
-from app.services.pdf_service import compile_latex_to_pdf
+from app.services.pdf_service import compile_latex_to_pdf, get_pdf_page_count, validate_latex
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
     has_effective_gemini,
@@ -76,6 +85,31 @@ from app.services.supermemory_service import search_relevant_repos
 
 settings = get_settings()
 _REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+logger = logging.getLogger(__name__)
+
+_PDF_ARTIFACT_CACHE: OrderedDict[str, bytes] = OrderedDict()
+_MAX_PDF_CACHE_ENTRIES = 64
+
+
+def _store_thread_pdf_bytes(thread_id: Optional[str], pdf_bytes: Optional[bytes]) -> None:
+    if not thread_id or not pdf_bytes:
+        return
+    _PDF_ARTIFACT_CACHE[thread_id] = pdf_bytes
+    _PDF_ARTIFACT_CACHE.move_to_end(thread_id)
+    while len(_PDF_ARTIFACT_CACHE) > _MAX_PDF_CACHE_ENTRIES:
+        _PDF_ARTIFACT_CACHE.popitem(last=False)
+
+
+def _get_thread_pdf_bytes(thread_id: Optional[str]) -> Optional[bytes]:
+    if not thread_id:
+        return None
+    return _PDF_ARTIFACT_CACHE.get(thread_id)
+
+
+def _pop_thread_pdf_bytes(thread_id: Optional[str]) -> Optional[bytes]:
+    if not thread_id:
+        return None
+    return _PDF_ARTIFACT_CACHE.pop(thread_id, None)
 
 REVIEW_THRESHOLD = ATS_SCORE_THRESHOLD  # ATS score > 80 and similarity > 75 -> pass
 MAX_GEN_ITER = 5                        # max auto-regeneration loops in headless mode
@@ -129,6 +163,10 @@ class JDPipelineResult:
         self.resume_id: Optional[str] = None
         self.langsmith_run_id: Optional[str] = None
         self.review: dict[str, Any] = {}
+        self.evals: dict[str, Any] = {}
+        self.can_open_in_editor: bool = False
+        self.template_key: str = "executive"
+        self.template_selection_mode: str = "user_select"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -154,8 +192,7 @@ async def _web_search_agent(
     job_description: str,
     company_url: Optional[str] = None,
 ) -> str:
-    """Search Tavily for specific company engineering/product context within a tight token budget."""
-    _ = job_description
+    """Search Tavily for what the company looks for in this job role (expectations, stack, products)."""
     cleaned_url = (company_url or "").strip() or None
     domain = _extract_company_domain(cleaned_url)
     fallback_ctx = (
@@ -166,7 +203,19 @@ async def _web_search_agent(
     if not settings.has_tavily:
         return fallback_ctx
 
+    jd_terms: list[str] = []
+    if job_description and job_description.strip():
+        try:
+            jd_terms = fallback_parse_jd(job_description).hard_skills[:5]
+        except Exception:
+            jd_terms = []
+    jd_hint = " ".join(jd_terms)
+
     try:
+        tavily_api_key = getattr(settings, "tavily_api_key", None)
+        if tavily_api_key:
+            os.environ.setdefault("TAVILY_API_KEY", str(tavily_api_key))
+
         tavily_kwargs: dict[str, Any] = {
             "max_results": 3,
             "topic": "general",
@@ -179,13 +228,13 @@ async def _web_search_agent(
 
         tavily_search = TavilySearch(**tavily_kwargs)
         query = (
-            f"{company} {domain} {job_role} engineering tech stack core products"
+            f"{company} {domain} {job_role} hiring requirements skills expectations tech stack {jd_hint}"
             if domain
-            else f"{company} {job_role} engineering tech stack core products"
-        )
-        data = tavily_search.invoke({"query": query})
-        answer = " ".join(str(data.get("answer") or "").split())[:350]
-        results = data.get("results") or []
+            else f"{company} {job_role} hiring requirements skills expectations tech stack {jd_hint}"
+        ).strip()
+        data = await asyncio.to_thread(tavily_search.invoke, {"query": query})
+        answer = " ".join(str(data.get("answer") or "").split())[:350] if isinstance(data, dict) else ""
+        results = (data.get("results") or []) if isinstance(data, dict) else []
 
         if domain and not answer and not results:
             general_search = TavilySearch(
@@ -195,11 +244,14 @@ async def _web_search_agent(
                 include_raw_content=False,
                 search_depth="basic",
             )
-            data = general_search.invoke(
-                {"query": f"{company} {cleaned_url} {job_role} engineering tech stack core products"}
+            data = await asyncio.to_thread(
+                general_search.invoke,
+                {
+                    "query": f"{company} {cleaned_url} {job_role} hiring requirements skills expectations tech stack {jd_hint}".strip()
+                },
             )
-            answer = " ".join(str(data.get("answer") or "").split())[:350]
-            results = data.get("results") or []
+            answer = " ".join(str(data.get("answer") or "").split())[:350] if isinstance(data, dict) else ""
+            results = (data.get("results") or []) if isinstance(data, dict) else []
 
         snippets = "\n".join(
             f"- {str(r.get('title') or '').strip()[:80]}: {' '.join(str(r.get('content') or '').split())[:160]}"
@@ -209,8 +261,8 @@ async def _web_search_agent(
         parts = [p for p in (f"Company Summary: {answer}" if answer else "", snippets) if p]
         if parts:
             return "\n".join(parts)[:750]
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Tavily web search failed for %s: %s", company, exc)
 
     return fallback_ctx
 
@@ -524,21 +576,29 @@ def rerank_repo_candidates(
 
 _GEN_SYSTEM = dedent("""\
 You are the main Resume Builder agent (Gemini). Follow the attached Skills.md specification
-strictly to tailor existing resume bullet points to the target role.
-Return ONLY a JSON object with exactly these fields:
-{
-  "experience_bullets": [["rewritten bullet"], []],
-  "project_bullets": [["rewritten bullet"], []]
-}
+strictly to generate a complete, ATS-ready, single-page LaTeX resume conforming exactly to
+the provided LaTeX template structure (`template_latex`).
+
+Output:
+- Return the COMPLETE compile-ready LaTeX document starting with `\\documentclass` and ending
+  with `\\end{document}` (no markdown fences or commentary outside LaTeX), OR if structured
+  JSON mode is required, return `{"experience_bullets": [...], "project_bullets": [...]}`.
 
 Rules:
-1. Keep the number and order of experience and project entries exactly as provided.
-2. Keep the number of bullets in each entry exactly the same as the source.
-3. Use only facts already present in the corresponding source entry or SuperMemory repo summary.
-   Do not add fabricated claims, metrics, skills, employers, dates, or technologies.
-4. If a source entry has no bullets, return an empty array for it.
-5. Honor any Human-in-the-Loop feedback or custom prompt while preserving truthfulness.
-6. Do not generate raw LaTeX or change names, contact details, or education.
+1. Follow the exact preamble, macros (`\\resumeSubheading`, `\\resumeProjectHeading`,
+   `\\resumeItemListStart`, `\\resumeItem`), and section layout of the provided LaTeX template.
+2. Leave ZERO unfilled `{{PLACEHOLDER}}` tokens in the generated LaTeX.
+3. Strict 1-Page Fit: the compiled PDF MUST fit strictly on 1 page (`page_count == 1`).
+   - Max 2–3 concise bullets per role or project; max 1–2 lines (~16–22 words) per bullet.
+   - Keep Professional Summary to at most 2 concise sentences (<= 40 words) if included.
+   - If Previous Verifier Feedback reports `page_count > 1`, condense bullets to 1 line each and
+     trim redundant words/secondary entries so the PDF compiles to 1 page.
+4. Strict truthfulness: use ONLY facts present in the candidate profile or SuperMemory repo briefs.
+   Never invent employers, job titles, dates, degrees, metrics, percentages, or technologies.
+5. Tailor bullet points (Google XYZ / STAR style) using Tavily company/role expectations and JD
+   signals so the resume aligns strongly with the target role.
+6. Escape all LaTeX special characters (`&`, `%`, `$`, `#`, `_`, `^`, `{`, `}`).
+7. Honor any Human-in-the-Loop feedback or custom prompt while preserving truthfulness.
 """)
 
 
@@ -548,6 +608,50 @@ def _resume_generate_profile(
     max_projects: int = 2,
 ) -> dict:
     return _profile_with_github_projects(profile, github_repos, max_projects=max_projects)
+
+
+def _extract_gemini_latex_or_json(
+    raw: str,
+    *,
+    template_latex: str,
+    profile: dict,
+    job_role: str,
+    company: str,
+) -> str:
+    """Accept full LaTeX directly from Gemini (preferred) or structured bullet JSON fallback."""
+    cleaned = _strip_fences(raw)
+    if "\\documentclass" in cleaned and "\\begin{document}" in cleaned and "\\end{document}" in cleaned:
+        start_idx = cleaned.find("\\documentclass")
+        end_idx = cleaned.rfind("\\end{document}") + len("\\end{document}")
+        candidate_latex = cleaned[start_idx:end_idx].strip()
+        # Strip any accidental unfilled placeholders before validation
+        candidate_latex = re.sub(r"\{\{[A-Z0-9_]+\}\}", "", candidate_latex)
+        valid, _issues = validate_latex(candidate_latex)
+        if valid:
+            return candidate_latex
+
+    try:
+        generated = json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if not match:
+            raise RuntimeError("Gemini returned invalid structured resume content.") from exc
+        try:
+            generated = json.loads(match.group())
+        except json.JSONDecodeError as nested_exc:
+            raise RuntimeError("Gemini returned invalid structured resume content.") from nested_exc
+    if not isinstance(generated, dict):
+        raise RuntimeError("Gemini returned invalid structured resume content.")
+
+    if isinstance(generated.get("latex"), str) and "\\documentclass" in generated["latex"]:
+        candidate_latex = _strip_fences(generated["latex"])
+        candidate_latex = re.sub(r"\{\{[A-Z0-9_]+\}\}", "", candidate_latex)
+        valid, _issues = validate_latex(candidate_latex)
+        if valid:
+            return candidate_latex
+
+    tailored_profile = _apply_generated_bullets(profile, generated)
+    return _deterministic_fill(template_latex, tailored_profile, job_role, company)
 
 
 @traceable(name="gemini_main_resume_agent", run_type="chain")
@@ -568,9 +672,9 @@ async def _resume_generate_agent(
     template_key: str = "executive",
 ) -> str:
     """
-    Gemini Main Model: combines profile, latex style, Skills.md, Tavily company intel,
-    SuperMemory repo summaries, and any Human-in-the-Loop feedback / new prompt to produce
-    the tailored LaTeX resume.
+    Gemini Main Model: combines profile, LaTeX template structure, Skills.md, Tavily company/role
+    intel, SuperMemory repo summaries, and any Human-in-the-Loop feedback / new prompt to
+    generate the whole tailored LaTeX resume.
     """
     profile = _profile_with_github_projects(profile, github_repos, max_projects=max_projects)
     if not has_effective_gemini(settings):
@@ -588,7 +692,7 @@ async def _resume_generate_agent(
 
     extra_blocks: list[str] = []
     if company_info and company_info.strip():
-        extra_blocks.append(f"## Company Intel (Tavily Search)\n{company_info.strip()[:800]}")
+        extra_blocks.append(f"## Company & Role Expectations (Tavily Search)\n{company_info.strip()[:800]}")
     if human_feedback and human_feedback.strip():
         extra_blocks.append(f"## Human-in-the-Loop Feedback\n{human_feedback.strip()[:1000]}")
     if user_prompt and user_prompt.strip():
@@ -606,13 +710,18 @@ async def _resume_generate_agent(
 ## Role & Company Summary
 {summary}
 
+## Selected LaTeX Template Structure ({template_key})
+```latex
+{template_latex}
+```
+
 ## Candidate Profile (JSON)
 {profile_json}
 
 ## Relevant GitHub Projects from SuperMemory (JSON)
 {repos_json}{extra_section}
 
-Rewrite only the existing experience and project bullets. Return the required JSON.
+Generate the complete tailored LaTeX resume conforming strictly to the LaTeX template above, with zero unfilled placeholders.
 """)
     try:
         with use_agent_name("jd_generate"):
@@ -620,7 +729,7 @@ Rewrite only the existing experience and project bullets. Return the required JS
                 system_prompt,
                 user_msg,
                 temperature=0.3,
-                max_tokens=2048,
+                max_tokens=4096,
             )
     except GeminiKeyBlockedError:
         raise
@@ -628,21 +737,14 @@ Rewrite only the existing experience and project bullets. Return the required JS
         if is_transient_gemini_error(exc):
             return _deterministic_fill(template_latex, profile, job_role, company)
         raise
-    try:
-        generated = json.loads(_strip_fences(raw))
-    except json.JSONDecodeError as exc:
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not match:
-            raise RuntimeError("Gemini returned invalid structured resume content.") from exc
-        try:
-            generated = json.loads(match.group())
-        except json.JSONDecodeError as nested_exc:
-            raise RuntimeError("Gemini returned invalid structured resume content.") from nested_exc
-    if not isinstance(generated, dict):
-        raise RuntimeError("Gemini returned invalid structured resume content.")
 
-    tailored_profile = _apply_generated_bullets(profile, generated)
-    return _deterministic_fill(template_latex, tailored_profile, job_role, company)
+    return _extract_gemini_latex_or_json(
+        raw,
+        template_latex=template_latex,
+        profile=profile,
+        job_role=job_role,
+        company=company,
+    )
 
 
 def _profile_with_github_projects(
@@ -718,11 +820,14 @@ async def _compile_and_review_agent(
     *,
     profile: Optional[dict[str, Any]] = None,
     user_id: Optional[str] = None,
+    job_role: str = "",
+    company: str = "",
+    template_key: str = "executive",
 ) -> tuple[dict, bool, Optional[bytes], str]:
     """
     Verifier Agent ("ATS check with MCP and other checks"):
     Uses the Groq model acting as a tool-calling agent to invoke
-    `@veriworkly/ats-engine-mcp` alongside LaTeX/PDF/content checks.
+    `@veriworkly/ats-engine-mcp` alongside LaTeX/PDF/content/eval checks.
     """
     return await verify_resume_with_groq_agent(
         latex_source=latex_source,
@@ -730,6 +835,9 @@ async def _compile_and_review_agent(
         summary=summary,
         profile=profile,
         user_id=user_id,
+        job_role=job_role,
+        company=company,
+        template_key=template_key,
         compile_fn=compile_latex_to_pdf,
         ats_eval_fn=evaluate_resume_with_ats_mcp,
     )
@@ -774,12 +882,16 @@ class JDPipelineState(TypedDict, total=False):
     # Style & Skills.md
     requested_template_key: str
     template_key: str
+    template_selection_mode: str
+    template_rationale: str
     template_latex: str
     skills_md: str
 
     # Tavily + JD Summary
     verified_company_info: Optional[str]
     company_info: str
+    web_search_status: str
+    web_search_reason: str
     summary: str
 
     # Projects / Work Experience / Skills (HITL selectable)
@@ -792,6 +904,7 @@ class JDPipelineState(TypedDict, total=False):
 
     # SuperMemory / GitHub retrieval
     github_repos: list[dict]
+    candidate_github_repos: list[dict]
     github_fetch_status: str
     github_fetch_error: str
     github_fetch_count: int
@@ -802,6 +915,7 @@ class JDPipelineState(TypedDict, total=False):
     enable_hitl_interrupts: bool
     hitl_approved: bool
     hitl_stage: str
+    hitl_next_action: str
     hitl_rounds: int
     hitl_aborted: bool
     human_feedback: str
@@ -810,8 +924,9 @@ class JDPipelineState(TypedDict, total=False):
     hitl_payload: dict
     needs_human_review: bool
 
-    # Generation & Verifier Agent
+    # Generation, Evals & Verifier Agent
     latex_source: str
+    evals: dict
     generation_error: str
     feedback: str
     review: dict
@@ -820,6 +935,8 @@ class JDPipelineState(TypedDict, total=False):
     max_auto_retries: int
     pdf_success: bool
     pdf_bytes: Optional[bytes]
+    pdf_size_bytes: int
+    page_count: Optional[int]
     pdf_error: str
 
     # Persistence & Tracing
@@ -828,14 +945,91 @@ class JDPipelineState(TypedDict, total=False):
     langsmith_run_id: Optional[str]
 
 
+async def _agent_select_template(
+    job_role: str,
+    company: str,
+    job_description: str,
+    profile: dict[str, Any],
+    *,
+    exclude_key: Optional[str] = None,
+) -> tuple[str, str]:
+    """
+    Template with Agent Select: choose the best LaTeX style among
+    ('executive', 'modern', 'classic', 'compact') based on role, JD, and profile density.
+    """
+    available = [k for k in get_template_names() if k != exclude_key] or get_template_names()
+    role_low = (job_role or "").lower()
+    jd_low = (job_description or "").lower()
+    exp_count = len(profile.get("experience") or [])
+    proj_count = len(profile.get("projects") or [])
+
+    if any(tok in role_low or tok in jd_low for tok in ("research", "phd", "academic", "professor", "scientist")) and "classic" in available:
+        det_key, det_reason = "classic", "Academic/research role suits Classic Serif Academic."
+    elif (exp_count + proj_count >= 5 or any(tok in role_low for tok in ("staff", "principal", "senior", "lead", "architect"))) and "compact" in available:
+        det_key, det_reason = "compact", "Senior/multi-project density suits Compact Two-Column."
+    elif any(tok in role_low or tok in jd_low for tok in ("frontend", "ui", "ux", "product", "startup", "ai", "ml", "fullstack")) and "modern" in available:
+        det_key, det_reason = "modern", "Product/AI engineering role suits Modern Tech Minimal."
+    elif "executive" in available:
+        det_key, det_reason = "executive", "Single-column Executive Monochrome is the ATS gold standard."
+    else:
+        det_key, det_reason = available[0], f"Selected '{available[0]}' template."
+
+    if not has_effective_gemini(settings):
+        return det_key, det_reason
+
+    try:
+        sys_msg = (
+            "Pick the best LaTeX resume template key from: "
+            f"{', '.join(available)}. "
+            'Return ONLY JSON: {"template_key": "<key>", "rationale": "<1 short sentence>"}.'
+        )
+        usr_msg = (
+            f"Role: {job_role} @ {company}\n"
+            f"Experience entries: {exp_count}, Project entries: {proj_count}\n"
+            f"JD excerpt: {(job_description or '')[:500]}"
+        )
+        with use_agent_name("template_selector"):
+            raw = await invoke_chat(sys_msg, usr_msg, temperature=0.1, max_tokens=120)
+        parsed = json.loads(_strip_fences(raw))
+        chosen = str(parsed.get("template_key") or "").strip().lower()
+        if chosen in available:
+            return chosen, str(parsed.get("rationale") or det_reason).strip()
+    except GeminiKeyBlockedError:
+        raise
+    except Exception:
+        pass
+
+    return det_key, det_reason
+
+
 async def _select_jd_template(state: JDPipelineState) -> dict:
-    """Select the LaTeX style template and load `Skills.md` (`resume.md` for agent)."""
-    template_key = state.get("requested_template_key") or "executive"
-    if template_key not in get_template_names():
+    """
+    Resolve LaTeX style template (supports both User Select and Agent Select when
+    requested_template_key is 'auto' / 'agent_select' / empty) and load `Skills.md`.
+    """
+    requested = (state.get("requested_template_key") or "").strip().lower()
+    if requested in ("", "auto", "agent_select", "agent"):
+        template_key, rationale = await _agent_select_template(
+            state.get("job_role", ""),
+            state.get("company", ""),
+            state.get("job_description", ""),
+            state.get("profile") or {},
+        )
+        selection_mode = "agent_select"
+    elif requested in get_template_names():
+        template_key = requested
+        rationale = f"User selected '{template_key}' LaTeX template."
+        selection_mode = "user_select"
+    else:
         template_key = "executive"
+        rationale = "Defaulted to 'executive' ATS LaTeX template."
+        selection_mode = "user_select"
+
     skills_md = load_resume_skills_md()
     return {
         "template_key": template_key,
+        "template_selection_mode": selection_mode,
+        "template_rationale": rationale,
         "template_latex": get_template(template_key),
         "skills_md": skills_md,
         "iterations": state.get("iterations", 0),
@@ -847,16 +1041,54 @@ async def _select_jd_template(state: JDPipelineState) -> dict:
 
 async def _search_company(state: JDPipelineState) -> dict:
     """Run Tavily Search from JD & Title (unless user verified company info in HITL)."""
+    company = state["company"]
+    job_role = state["job_role"]
     verified = state.get("verified_company_info")
     if isinstance(verified, str) and verified.strip():
-        return {"company_info": verified.strip()}
-    return {
-        "company_info": await _web_search_agent(
-            state["job_role"],
-            state["company"],
+        cleaned_verified = verified.strip()
+        bare_placeholders = {
+            f"{company} — {job_role}".strip(),
+            f"{company} - {job_role}".strip(),
+            f"Company: {company}. Role: {job_role}.".strip(),
+        }
+        if cleaned_verified not in bare_placeholders or not settings.has_tavily:
+            return {
+                "company_info": cleaned_verified,
+                "web_search_status": "skipped",
+                "web_search_reason": "verified_hitl",
+            }
+
+    if not settings.has_tavily:
+        company_info = await _web_search_agent(
+            job_role,
+            company,
             state["job_description"],
             company_url=state.get("company_url"),
         )
+        return {
+            "company_info": company_info,
+            "web_search_status": "skipped",
+            "web_search_reason": "tavily_unconfigured",
+        }
+
+    company_info = await _web_search_agent(
+        job_role,
+        company,
+        state["job_description"],
+        company_url=state.get("company_url"),
+    )
+    tavily_returned_intel = bool(
+        company_info
+        and (
+            "Company Summary:" in company_info
+            or "\n-" in company_info
+            or not company_info.startswith(f"Company: {company}")
+        )
+    )
+    return {
+        "company_info": company_info,
+        "web_search_status": "completed" if tavily_returned_intel else "skipped",
+        "web_search_reason": "tavily" if tavily_returned_intel else "tavily_empty",
     }
 
 
@@ -944,6 +1176,7 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
         )
         return {
             "github_repos": chosen,
+            "candidate_github_repos": chosen,
             "github_fetch_status": "completed",
             "github_fetch_error": "",
             "github_fetch_count": len(chosen),
@@ -951,7 +1184,11 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
         }
 
     user_id = state.get("user_id")
-    summary = state.get("summary", "")
+    summary = (
+        state.get("summary")
+        or state.get("job_description")
+        or f"{state.get('job_role', '')} {state.get('company', '')}"
+    ).strip()
     github_username = state.get("github_username") or _extract_github_username(profile)
 
     # 1) Supermemory semantic retrieval (Top-8 -> Top-4 re-rank)
@@ -964,18 +1201,23 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
         top_4 = rerank_repo_candidates(sm_candidates[:8], summary, top_k=4)
         return {
             "github_repos": top_4,
+            "candidate_github_repos": sm_candidates[:8],
             "github_fetch_status": "completed",
             "github_fetch_error": "",
             "github_fetch_count": len(sm_candidates),
             "github_fetch_source": "supermemory",
         }
 
-    # 2) Fallback: MongoDB cached synced briefs
+    # 2) Fallback: MongoDB cached synced briefs (or inline profile.github_synced_repos)
     cached_briefs = await _load_cached_synced_repos(user_id)
+    if not cached_briefs:
+        inline_cached = (profile or {}).get("github_synced_repos") or []
+        cached_briefs = [r for r in inline_cached if isinstance(r, dict) and r.get("name")]
     if cached_briefs:
         top_4 = rerank_repo_candidates(cached_briefs[:8], summary, top_k=4)
         return {
             "github_repos": top_4,
+            "candidate_github_repos": cached_briefs[:8],
             "github_fetch_status": "completed",
             "github_fetch_error": "",
             "github_fetch_count": len(cached_briefs),
@@ -1012,6 +1254,7 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
         top_4 = rerank_repo_candidates(merged[:8], summary, top_k=4)
         return {
             "github_repos": top_4,
+            "candidate_github_repos": merged[:8],
             "github_fetch_status": "completed",
             "github_fetch_error": "",
             "github_fetch_count": len(merged),
@@ -1020,6 +1263,7 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
 
     return {
         "github_repos": [],
+        "candidate_github_repos": [],
         "github_fetch_status": status,
         "github_fetch_error": oauth_warning or error,
         "github_fetch_count": 0,
@@ -1030,35 +1274,62 @@ async def _find_relevant_repositories(state: JDPipelineState) -> dict:
 def _build_hitl_plan(state: JDPipelineState) -> dict[str, Any]:
     essential = state.get("essential_profile") or {}
     repos = state.get("github_repos") or []
+    candidate_repos = state.get("candidate_github_repos") or repos
     return {
         "chosen_profile_projects": list(essential.get("projects") or []),
         "chosen_github_repos": list(repos),
+        "candidate_github_repos": list(candidate_repos),
         "work_experience": list(essential.get("experience") or []),
         "skills": list(essential.get("skills") or []),
         "languages": list(essential.get("languages") or []),
         "template_key": state.get("template_key", "executive"),
-        "available_templates": get_template_names(),
+        "template_selection_mode": state.get("template_selection_mode", "user_select"),
+        "template_rationale": state.get("template_rationale", ""),
+        "available_templates": [*get_template_names(), "auto"],
         "company_info": state.get("company_info", ""),
         "summary": state.get("summary", ""),
         "max_projects": int(state.get("max_projects", 2)),
     }
 
 
+def _build_hitl_options(state: JDPipelineState, stage: str, evals: dict[str, Any]) -> dict[str, Any]:
+    review = state.get("review") or {}
+    candidate_repos = state.get("candidate_github_repos") or state.get("github_repos") or []
+    return {
+        "approve_sample": stage == "sample_review",
+        "feedback_and_new_prompt": True,
+        "try_different_template": {
+            "current": state.get("template_key", "executive"),
+            "selection_mode": state.get("template_selection_mode", "user_select"),
+            "available_templates": [*get_template_names(), "auto"],
+        },
+        "search_different_github_repo": {
+            "current_repos": [
+                str(r.get("full_name") or r.get("name") or "")
+                for r in (state.get("github_repos") or [])
+                if isinstance(r, dict)
+            ],
+            "candidate_repos": list(candidate_repos),
+            "supports_repo_search_query": True,
+        },
+        "checks_and_evals": {
+            "ats_score": review.get("ats_score"),
+            "jd_match_score": evals.get("jd_match_eval", {}).get("jd_match_score"),
+            "keyword_coverage_pct": evals.get("jd_match_eval", {}).get("keyword_coverage_pct"),
+            "can_open_in_editor": evals.get("editor_eval", {}).get("can_open_in_editor"),
+        },
+    }
+
+
 async def _gemini_main_node(state: JDPipelineState) -> dict:
     """
     Gemini - as main model:
-    Receives profile, latex style, Skills.md, Tavily Search, SuperMemory, and any
-    Human-in-the-Loop feedback/new prompt.
-    If interactive HITL is enabled and user hasn't approved yet, prepares the HITL
-    proposal for review; otherwise builds the LaTeX resume.
+    Receives profile, selected LaTeX template structure, Skills.md, Tavily Search,
+    SuperMemory, and any Human-in-the-Loop feedback/new prompt, and generates the
+    whole tailored LaTeX resume.
+    When HITL interrupts are enabled and the human hasn't approved the sample yet,
+    routes the generated sample resume to Human-in-the-Loop (`sample_review`) first.
     """
-    if state.get("enable_hitl_interrupts") and not state.get("hitl_approved", False):
-        plan = _build_hitl_plan(state)
-        return {
-            "proposed_plan": plan,
-            "hitl_stage": "pre_generation",
-        }
-
     try:
         latex_source = await _resume_generate_agent(
             job_role=state["job_role"],
@@ -1075,10 +1346,24 @@ async def _gemini_main_node(state: JDPipelineState) -> dict:
             human_feedback=state.get("human_feedback", ""),
             template_key=state.get("template_key", "executive"),
         )
+        sample_evals = compute_resume_evals(
+            latex_source=latex_source,
+            job_description=state.get("job_description") or state.get("summary", ""),
+            job_role=state.get("job_role", ""),
+            company=state.get("company", ""),
+            template_key=state.get("template_key", "executive"),
+            profile=state.get("essential_profile"),
+        )
+        plan = _build_hitl_plan(state)
+        needs_sample_review = bool(state.get("enable_hitl_interrupts")) and not bool(
+            state.get("hitl_approved", False)
+        )
         return {
             "latex_source": latex_source,
+            "evals": sample_evals,
+            "proposed_plan": plan,
             "generation_error": "",
-            "hitl_stage": "none",
+            "hitl_stage": "sample_review" if needs_sample_review else "none",
         }
     except GeminiKeyBlockedError:
         raise
@@ -1101,19 +1386,82 @@ def _route_after_gemini(state: JDPipelineState) -> str:
     return "verifier"
 
 
+async def _search_different_repos_for_hitl(
+    state: JDPipelineState,
+    *,
+    repo_search_query: str = "",
+    exclude_current: bool = False,
+    max_slots: int = 2,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """
+    Search SuperMemory / cached briefs / GitHub API for different repositories when the
+    human selects 'search different GitHub repo' during HITL review.
+    """
+    user_id = state.get("user_id") or ""
+    effective_query = (repo_search_query or state.get("summary") or state.get("job_description") or "").strip()
+    current_keys = {
+        str(r.get("url") or r.get("full_name") or r.get("name") or "").lower()
+        for r in (state.get("github_repos") or [])
+        if isinstance(r, dict)
+    }
+
+    candidates: list[dict[str, Any]] = []
+    if user_id and effective_query:
+        async with use_user_supermemory_context(user_id):
+            candidates = await search_relevant_repos(user_id, effective_query, limit=8)
+
+    if not candidates:
+        candidates = list(state.get("candidate_github_repos") or [])
+    if not candidates:
+        candidates = await _load_cached_synced_repos(user_id)
+    if not candidates:
+        github_username = state.get("github_username") or _extract_github_username(state.get("profile") or {})
+        gh_repos, _status, _err = await _github_repo_agent(github_username, effective_query, limit=8)
+        candidates = gh_repos
+
+    filtered = list(candidates)
+    if exclude_current and current_keys:
+        alt = [
+            r
+            for r in candidates
+            if str(r.get("url") or r.get("full_name") or r.get("name") or "").lower() not in current_keys
+        ]
+        if alt:
+            filtered = alt
+
+    reranked = rerank_repo_candidates(filtered[:8], effective_query, top_k=max(1, max_slots))
+    return reranked[:max(0, max_slots)], candidates[:8]
+
+
 async def _human_in_the_loop_node(state: JDPipelineState) -> dict:
     """
     Human in the LOOP:
-    Pauses the LangGraph via `interrupt(...)` so the user can review chosen projects,
-    work experience, skills, and edit options, and provide feedback + a new prompt
-    for building the resume in LaTeX (or recover from a failed generation/verification).
+    Pauses the LangGraph via `interrupt(...)` after Gemini generates the sample resume
+    (`sample_review`) OR after the Groq Verifier reports a low ATS score / failure
+    (`verification_failed`). Presents the generated LaTeX, evals (JD match, ATS score,
+    editor compatibility), and options (approve, feedback/new prompt, try a different
+    template, or search a different GitHub repo).
     """
-    stage = state.get("hitl_stage") or "pre_generation"
+    stage = state.get("hitl_stage") or "sample_review"
+    latex_source = state.get("latex_source", "")
+    evals = state.get("evals") or compute_resume_evals(
+        latex_source=latex_source,
+        job_description=state.get("job_description") or state.get("summary", ""),
+        job_role=state.get("job_role", ""),
+        company=state.get("company", ""),
+        template_key=state.get("template_key", "executive"),
+        profile=state.get("essential_profile"),
+        pdf_success=bool(state.get("pdf_success", False)),
+        pdf_error=state.get("pdf_error", ""),
+    )
     payload = {
         "stage": stage,
         "thread_id": state.get("thread_id", ""),
         "plan": state.get("proposed_plan") or _build_hitl_plan(state),
-        "latex_source": state.get("latex_source", ""),
+        "latex_source": latex_source,
+        "plain_text_preview": extract_plain_text_from_latex(latex_source),
+        "evals": evals,
+        "options": _build_hitl_options(state, stage, evals),
         "review": state.get("review") or {},
         "generation_error": state.get("generation_error", ""),
         "feedback": state.get("feedback", ""),
@@ -1129,35 +1477,63 @@ async def _human_in_the_loop_node(state: JDPipelineState) -> dict:
         return {
             "hitl_aborted": True,
             "hitl_approved": True,
+            "hitl_next_action": "compile_pdf",
             "needs_human_review": True,
             "hitl_payload": payload,
             "hitl_rounds": state.get("hitl_rounds", 0) + 1,
         }
 
+    approved_flag = bool(resume_data.get("approved", True))
     updates: dict[str, Any] = {
         "hitl_aborted": False,
         "hitl_rounds": state.get("hitl_rounds", 0) + 1,
-        "hitl_approved": bool(resume_data.get("approved", True)),
+        "hitl_approved": approved_flag,
         "generation_error": "",
         "needs_human_review": False,
         "hitl_payload": {},
     }
 
+    needs_regeneration = False
+
     if "human_feedback" in resume_data:
-        updates["human_feedback"] = str(resume_data.get("human_feedback") or "")
+        fb = str(resume_data.get("human_feedback") or "")
+        updates["human_feedback"] = fb
+        if fb.strip():
+            needs_regeneration = True
     if "user_prompt" in resume_data or "new_prompt" in resume_data:
-        updates["user_prompt"] = str(
-            resume_data.get("user_prompt") or resume_data.get("new_prompt") or ""
-        )
+        up = str(resume_data.get("user_prompt") or resume_data.get("new_prompt") or "")
+        updates["user_prompt"] = up
+        if up.strip():
+            needs_regeneration = True
     if "verified_company_info" in resume_data and resume_data["verified_company_info"] is not None:
         info = str(resume_data["verified_company_info"]).strip()
         updates["verified_company_info"] = info
         updates["company_info"] = info
+        if info and info != (state.get("company_info") or "").strip():
+            needs_regeneration = True
 
-    template_key = resume_data.get("template_key")
-    if isinstance(template_key, str) and template_key in get_template_names():
-        updates["template_key"] = template_key
-        updates["template_latex"] = get_template(template_key)
+    req_template = resume_data.get("template_key")
+    if isinstance(req_template, str) and req_template.strip():
+        cleaned_tpl = req_template.strip().lower()
+        if cleaned_tpl in ("auto", "agent_select", "agent"):
+            chosen_key, rationale = await _agent_select_template(
+                state.get("job_role", ""),
+                state.get("company", ""),
+                state.get("job_description", ""),
+                state.get("profile") or {},
+                exclude_key=state.get("template_key"),
+            )
+            updates["template_key"] = chosen_key
+            updates["template_selection_mode"] = "agent_select"
+            updates["template_rationale"] = rationale
+            updates["template_latex"] = get_template(chosen_key)
+            needs_regeneration = True
+        elif cleaned_tpl in get_template_names() and cleaned_tpl != state.get("template_key"):
+            updates["template_key"] = cleaned_tpl
+            updates["template_selection_mode"] = "user_select"
+            updates["template_rationale"] = f"User switched to '{cleaned_tpl}' LaTeX template."
+            updates["template_latex"] = get_template(cleaned_tpl)
+            needs_regeneration = True
 
     max_projects = int(resume_data.get("max_projects", state.get("max_projects", 2)))
     updates["max_projects"] = max(0, max_projects)
@@ -1167,22 +1543,29 @@ async def _human_in_the_loop_node(state: JDPipelineState) -> dict:
         sel_proj = list(resume_data["selected_profile_projects"])[:updates["max_projects"]]
         updates["selected_profile_projects"] = sel_proj
         essential["projects"] = sel_proj
+        needs_regeneration = True
     if "selected_experience" in resume_data and resume_data["selected_experience"] is not None:
         sel_exp = list(resume_data["selected_experience"])
         updates["selected_experience"] = sel_exp
         essential["experience"] = sel_exp
+        needs_regeneration = True
     if "selected_skills" in resume_data and resume_data["selected_skills"] is not None:
         sel_skills = list(resume_data["selected_skills"])
         updates["selected_skills"] = sel_skills
         essential["skills"] = sel_skills
+        needs_regeneration = True
     if "selected_languages" in resume_data and resume_data["selected_languages"] is not None:
         sel_langs = list(resume_data["selected_languages"])
         updates["selected_languages"] = sel_langs
         essential["languages"] = sel_langs
+        needs_regeneration = True
     updates["essential_profile"] = essential
 
+    slots = max(0, updates["max_projects"] - len(essential.get("projects", [])))
+    repo_search_query = str(resume_data.get("repo_search_query") or "").strip()
+    search_different = bool(resume_data.get("search_different_repos", False))
+
     if "selected_github_repos" in resume_data and resume_data["selected_github_repos"] is not None:
-        slots = max(0, updates["max_projects"] - len(essential.get("projects", [])))
         chosen_gh = list(resume_data["selected_github_repos"])[:slots]
         chosen_gh, _ = await enrich_selected_github_repos_for_generation(
             state.get("user_id", ""),
@@ -1190,10 +1573,27 @@ async def _human_in_the_loop_node(state: JDPipelineState) -> dict:
         )
         updates["selected_github_repos"] = chosen_gh
         updates["github_repos"] = chosen_gh
+        needs_regeneration = True
+    elif repo_search_query or search_different:
+        chosen_gh, pool = await _search_different_repos_for_hitl(
+            state,
+            repo_search_query=repo_search_query,
+            exclude_current=search_different,
+            max_slots=max(1, slots),
+        )
+        updates["github_repos"] = chosen_gh[:slots] if slots > 0 else chosen_gh
+        updates["candidate_github_repos"] = pool
+        needs_regeneration = True
 
     if stage == "verification_failed":
-        # Reset auto-retry counter for the next generation cycle after human verification
+        # Reset auto-retry counter and regenerate before running Verifier again
         updates["iterations"] = 0
+        updates["hitl_next_action"] = "generate"
+    elif approved_flag and not needs_regeneration and bool((latex_source or "").strip()):
+        # Human liked the sample generated resume as-is -> go straight to Groq Verifier Agent!
+        updates["hitl_next_action"] = "verifier"
+    else:
+        updates["hitl_next_action"] = "generate"
 
     return updates
 
@@ -1201,11 +1601,13 @@ async def _human_in_the_loop_node(state: JDPipelineState) -> dict:
 def _route_after_hitl(state: JDPipelineState) -> str:
     if state.get("hitl_aborted"):
         return "compile_pdf"
+    if state.get("hitl_next_action") == "verifier":
+        return "verifier"
     return "generate"
 
 
 async def _review_jd_resume(state: JDPipelineState) -> dict:
-    """Verifier Agent node: same Groq model acts as agent invoking MCP + other checks."""
+    """Verifier Agent node: same Groq model acts as agent invoking MCP + other checks + evals."""
     prev_sim = (
         state.get("review", {}).get("similarity_score", -1)
         if isinstance(state.get("review"), dict)
@@ -1217,16 +1619,22 @@ async def _review_jd_resume(state: JDPipelineState) -> dict:
         job_description=state.get("job_description", ""),
         profile=state.get("essential_profile"),
         user_id=state.get("user_id"),
+        job_role=state.get("job_role", ""),
+        company=state.get("company", ""),
+        template_key=state.get("template_key", "executive"),
     )
     iterations = state.get("iterations", 0) + 1
     passed = bool(review.get("passed"))
+    _store_thread_pdf_bytes(state.get("thread_id"), pdf_bytes)
     return {
         "review": review,
+        "evals": review.get("evals") or state.get("evals") or {},
         "prev_similarity_score": prev_sim,
         "iterations": iterations,
         "feedback": review.get("feedback", ""),
         "pdf_success": pdf_success,
-        "pdf_bytes": pdf_bytes,
+        "pdf_size_bytes": len(pdf_bytes) if pdf_bytes else 0,
+        "page_count": review.get("page_count"),
         "pdf_error": pdf_error,
         "needs_human_review": not passed,
         "hitl_stage": "none" if passed else "verification_failed",
@@ -1257,22 +1665,27 @@ def _route_jd_review(state: JDPipelineState) -> str:
 
 
 async def _compile_jd_pdf(state: JDPipelineState) -> dict:
-    if state.get("pdf_success") and state.get("pdf_bytes"):
+    cached_pdf = state.get("pdf_bytes") or _get_thread_pdf_bytes(state.get("thread_id"))
+    if state.get("pdf_success") and cached_pdf:
         return {
             "pdf_success": True,
-            "pdf_bytes": state["pdf_bytes"],
+            "pdf_size_bytes": len(cached_pdf),
+            "page_count": state.get("page_count") or get_pdf_page_count(cached_pdf),
             "pdf_error": "",
         }
     if not (state.get("latex_source") or "").strip():
         return {
             "pdf_success": False,
-            "pdf_bytes": None,
+            "pdf_size_bytes": 0,
+            "page_count": None,
             "pdf_error": state.get("generation_error") or "No LaTeX source generated.",
         }
     pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(state["latex_source"])
+    _store_thread_pdf_bytes(state.get("thread_id"), pdf_bytes)
     return {
         "pdf_success": pdf_success,
-        "pdf_bytes": pdf_bytes,
+        "pdf_size_bytes": len(pdf_bytes) if pdf_bytes else 0,
+        "page_count": get_pdf_page_count(pdf_bytes) if pdf_success and pdf_bytes else None,
         "pdf_error": pdf_error,
     }
 
@@ -1300,6 +1713,7 @@ async def _persist_jd_resume(state: JDPipelineState) -> dict:
         if isinstance(repo, dict)
     ]
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    effective_pdf = state.get("pdf_bytes") or _get_thread_pdf_bytes(state.get("thread_id"))
     doc = {
         "user_id": state["user_id"],
         "title": f"{state['job_role']} @ {state['company']}",
@@ -1307,10 +1721,12 @@ async def _persist_jd_resume(state: JDPipelineState) -> dict:
         "company": state["company"],
         "job_description": state["job_description"][:2000],
         "template_key": state["template_key"],
+        "template_selection_mode": state.get("template_selection_mode", "user_select"),
+        "template_rationale": state.get("template_rationale", ""),
         "latex_output": state.get("latex_source", ""),
         "pdf_base64": (
-            base64.b64encode(state["pdf_bytes"]).decode()
-            if state.get("pdf_bytes")
+            base64.b64encode(effective_pdf).decode()
+            if effective_pdf
             else None
         ),
         "verified": review.get("passed", False),
@@ -1318,6 +1734,13 @@ async def _persist_jd_resume(state: JDPipelineState) -> dict:
         "verification_notes": review.get("feedback", ""),
         "jd_match_score": review.get("similarity_score", review.get("score", 0)),
         "ats_score": review.get("ats_score", review.get("score", 0)),
+        "evals": review.get("evals") or state.get("evals") or {},
+        "can_open_in_editor": bool(
+            review.get(
+                "can_open_in_editor",
+                (state.get("evals") or {}).get("editor_eval", {}).get("can_open_in_editor", False),
+            )
+        ),
         "agent1_iterations": state.get("iterations", 0),
         "pipeline_type": "jd_agentic_v3",
         "github_repos_used": persisted_repos,
@@ -1371,7 +1794,11 @@ def _build_jd_pipeline_graph(checkpointer: Any = None):
     workflow.add_conditional_edges(
         "human_in_the_loop",
         _route_after_hitl,
-        {"generate": "generate", "compile_pdf": "compile_pdf"},
+        {
+            "generate": "generate",
+            "verifier": "review",
+            "compile_pdf": "compile_pdf",
+        },
     )
     workflow.add_conditional_edges(
         "review",
@@ -1444,16 +1871,29 @@ def _initial_jd_state(
     }
 
 
-def _jd_result_from_state(state: dict[str, Any]) -> JDPipelineResult:
+def _jd_result_from_state(state: dict[str, Any], *, pop_pdf: bool = False) -> JDPipelineResult:
     result = JDPipelineResult()
     result.summary = state.get("summary", "")
     result.github_repos = state.get("github_repos", [])
     result.final_latex = state.get("latex_source", "")
-    result.pdf_bytes = state.get("pdf_bytes")
+    tid = state.get("thread_id")
+    result.pdf_bytes = state.get("pdf_bytes") or (
+        _pop_thread_pdf_bytes(tid) if pop_pdf else _get_thread_pdf_bytes(tid)
+    )
     result.pdf_success = bool(state.get("pdf_success", False))
     result.pdf_error = state.get("pdf_error", "")
     review = state.get("review") or {}
+    evals = review.get("evals") or state.get("evals") or {}
     result.review = review
+    result.evals = evals
+    result.can_open_in_editor = bool(
+        review.get(
+            "can_open_in_editor",
+            evals.get("editor_eval", {}).get("can_open_in_editor", False),
+        )
+    )
+    result.template_key = state.get("template_key", "executive")
+    result.template_selection_mode = state.get("template_selection_mode", "user_select")
     result.review_score = review.get("score", 0)
     result.iterations = state.get("iterations", 0)
     result.needs_human_review = bool(state.get("needs_human_review", False))
@@ -1481,54 +1921,73 @@ async def prepare_jd_hitl_preview(
 ) -> dict:
     """Run company web search + SuperMemory/GitHub repo discovery + profile review payload for HITL."""
     configure_langsmith_env(settings)
-    async with use_user_gemini_context(user_id):
-        company_info = await _web_search_agent(
+    github_username = _extract_github_username(profile)
+    quick_summary = _fallback_structured_summary(
+        company, job_role, _compact_jd_for_summary(job_description, max_chars=800)
+    )
+
+    async def _safe_oauth_status():
+        try:
+            return await get_github_oauth_status(user_id)
+        except RuntimeError:
+            return None
+
+    async def _safe_cached_briefs():
+        cached = await _load_cached_synced_repos(user_id)
+        if not cached:
+            inline = (profile or {}).get("github_synced_repos") or []
+            cached = [r for r in inline if isinstance(r, dict) and r.get("name")]
+        return cached
+
+    # Phase 1: Run Tavily web search, OAuth status, MongoDB cache, and GitHub public repo fetch concurrently
+    company_info, oauth_info, cached_briefs, gh_tuple = await asyncio.gather(
+        _web_search_agent(
             job_role,
             company,
             job_description,
             company_url=company_url,
-        )
+        ),
+        _safe_oauth_status(),
+        _safe_cached_briefs(),
+        _github_repo_agent(github_username, quick_summary, limit=max_repos),
+    )
+    repos, gh_status, gh_error = gh_tuple
+
+    # Phase 2: Summarize JD + company intel with Gemini, then search SuperMemory + authorized OAuth repos concurrently
+    async with use_user_gemini_context(user_id):
         summary = await _summary_agent(company_info, company, job_role, job_description)
 
-    github_username = _extract_github_username(profile)
-
-    # Prefer SuperMemory repo memories if already distilled, merged with GitHub MCP/REST
-    sm_repos: list[dict] = []
-    if user_id:
+    async def _fetch_sm() -> list[dict]:
+        if not user_id:
+            return []
         async with use_user_supermemory_context(user_id):
-            sm_repos = await search_relevant_repos(user_id, summary, limit=max_repos)
+            return await search_relevant_repos(user_id, summary, limit=max_repos)
 
-    repos, gh_status, gh_error = await _github_repo_agent(
-        github_username,
-        summary,
-        limit=max_repos,
+    async def _fetch_authorized():
+        try:
+            return await get_selected_authorized_repos_for_jd(
+                user_id,
+                summary=summary,
+                limit=max_repos,
+            )
+        except RuntimeError:
+            return [], "not_configured", ""
+
+    sm_repos, (authorized_repos, auth_status, oauth_warning) = await asyncio.gather(
+        _fetch_sm(),
+        _fetch_authorized(),
     )
 
-    oauth_connected = False
-    oauth_status = "not_configured"
-    oauth_login = ""
-    oauth_warning = ""
-    selected_count = 0
-    authorized_repos: list[dict] = []
-    try:
-        oauth_info = await get_github_oauth_status(user_id)
-        oauth_connected = oauth_info.connected
-        oauth_status = oauth_info.status
-        oauth_login = oauth_info.github_login
-        selected_count = len(oauth_info.selected_repos)
-        authorized_repos, auth_status, oauth_warning = await get_selected_authorized_repos_for_jd(
-            user_id,
-            summary=summary,
-            limit=max_repos,
-        )
-        if auth_status in ("revoked", "insufficient_scope", "rate_limited"):
-            oauth_status = auth_status
-    except RuntimeError:
-        pass
+    oauth_connected = bool(oauth_info and oauth_info.connected)
+    oauth_status = oauth_info.status if oauth_info else "not_configured"
+    oauth_login = oauth_info.github_login if oauth_info else ""
+    selected_count = len(oauth_info.selected_repos) if oauth_info else 0
+    if auth_status in ("revoked", "insufficient_scope", "rate_limited"):
+        oauth_status = auth_status
 
     merged_repos: list[dict] = []
     seen_keys: set[str] = set()
-    for repo in [*sm_repos, *authorized_repos, *repos]:
+    for repo in [*sm_repos, *authorized_repos, *cached_briefs, *repos]:
         key = str(repo.get("url") or repo.get("full_name") or repo.get("name") or "").lower()
         if not key or key in seen_keys:
             continue
@@ -1537,15 +1996,20 @@ async def prepare_jd_hitl_preview(
 
     effective_status = (
         "completed"
-        if (sm_repos or authorized_repos) and gh_status != "completed"
+        if (sm_repos or authorized_repos or cached_briefs) and gh_status != "completed"
         else gh_status
+    )
+    tavily_used = bool(settings.has_tavily) and (
+        "Company Summary:" in company_info
+        or "\n-" in company_info
+        or not company_info.startswith(f"Company: {company}")
     )
     return {
         "company": company,
         "company_url": (company_url or "").strip(),
         "job_role": job_role,
         "company_info": company_info,
-        "tavily_used": bool(settings.has_tavily),
+        "tavily_used": tavily_used,
         "summary": summary,
         "github_username": github_username,
         "github_fetch_status": effective_status,
@@ -1641,7 +2105,7 @@ async def run_jd_pipeline(
         res.hitl_payload = payload if isinstance(payload, dict) else {"value": payload}
         return res
 
-    return _jd_result_from_state(state)
+    return _jd_result_from_state(state, pop_pdf=True)
 
 
 async def resume_jd_pipeline(
@@ -1673,7 +2137,7 @@ async def resume_jd_pipeline(
         res.hitl_payload = payload if isinstance(payload, dict) else {"value": payload}
         return res
 
-    return _jd_result_from_state(state)
+    return _jd_result_from_state(state, pop_pdf=True)
 
 
 async def get_jd_pipeline_state(thread_id: str) -> Optional[dict[str, Any]]:
@@ -1697,16 +2161,24 @@ def _emit_node_step(
     if node == "web_search":
         cleaned_url = (state.get("company_url") or "").strip()
         target_label = f"{company} ({cleaned_url})" if cleaned_url else company
+        ws_status = values.get("web_search_status")
+        ws_reason = values.get("web_search_reason", "")
+        if ws_status == "skipped":
+            if ws_reason == "verified_hitl":
+                ws_msg = f"ℹ️ Using verified company info for {target_label} (Tavily search skipped)."
+            else:
+                ws_msg = f"⚠️ Web search skipped; using job description context for {target_label}."
+            ws_step_status = "skipped"
+        else:
+            ws_msg = f"🔍 Searched the web for {target_label} via Tavily."
+            ws_step_status = "completed"
         steps_out.append(
             JDPipelineStep(
                 "web_search",
-                (
-                    f"⚠️ Web search skipped; using the job description for {target_label}."
-                    if not settings.has_tavily
-                    else f"🔍 Searching the web for {target_label}…"
-                ),
+                ws_msg,
                 5,
-                status="completed" if settings.has_tavily else "skipped",
+                {"reason": ws_reason or "tavily"},
+                status=ws_step_status,
             ).to_dict()
         )
     elif node == "summary":
@@ -1716,20 +2188,21 @@ def _emit_node_step(
                 (
                     "⚠️ AI summary skipped; using a concise job-description fallback."
                     if not gemini_active
-                    else "📝 Summarising company intel & JD…"
+                    else "📝 Summarised company intel & JD signals…"
                 ),
                 20,
                 status="completed" if gemini_active else "skipped",
             ).to_dict()
         )
-        steps_out.append(
-            JDPipelineStep(
-                "github",
-                "🔍 Searching synced GitHub memories via Supermemory and ranking top projects...",
-                35,
-                status="running",
-            ).to_dict()
-        )
+        if state.get("selected_github_repos") is None:
+            steps_out.append(
+                JDPipelineStep(
+                    "github",
+                    "🔍 Searching synced GitHub memories via SuperMemory and ranking top projects...",
+                    35,
+                    status="running",
+                ).to_dict()
+            )
     elif node == "profile":
         steps_out.append(
             JDPipelineStep(
@@ -1769,6 +2242,13 @@ def _emit_node_step(
                 f"Ranked top {len(repos)} projects from {fetched_count} synced MongoDB repo briefs."
             )
             github_status = "completed"
+        elif fetch_source == "hitl_selected":
+            github_message = (
+                f"Using {len(repos)} selected GitHub repo{'s' if len(repos) != 1 else ''} from review."
+                if repos
+                else "Using selected profile projects (0 GitHub repo slots remaining)."
+            )
+            github_status = "completed" if repos else "skipped"
         else:
             github_message = (
                 f"Fetched {fetched_count} repositories and selected {len(repos)} for the resume."
@@ -1790,17 +2270,24 @@ def _emit_node_step(
             ).to_dict()
         )
     elif node == "generate":
-        if values.get("hitl_stage") == "pre_generation":
+        attempt = state.get("iterations", 0) + 1
+        tpl_mode = state.get("template_selection_mode", "user_select")
+        tpl_key = state.get("template_key", "executive")
+        if values.get("hitl_stage") == "sample_review":
             steps_out.append(
                 JDPipelineStep(
                     "generate",
-                    "⏸️ Gemini prepared tailored selections for Human-in-the-Loop review…",
-                    52,
+                    f"⏸️ Gemini generated sample LaTeX resume ({tpl_key}, {tpl_mode}) for Human-in-the-Loop review…",
+                    65,
+                    {
+                        "template_key": tpl_key,
+                        "template_selection_mode": tpl_mode,
+                        "evals": values.get("evals") or {},
+                    },
                     status="completed",
                 ).to_dict()
             )
         else:
-            attempt = state.get("iterations", 0) + 1
             steps_out.append(
                 JDPipelineStep(
                     "generate",
@@ -1810,6 +2297,10 @@ def _emit_node_step(
                         else f"🤖 Gemini main model building LaTeX resume (attempt {attempt}/{MAX_GEN_ITER})…"
                     ),
                     min(82, 50 + (attempt - 1) * 6),
+                    {
+                        "template_key": tpl_key,
+                        "template_selection_mode": tpl_mode,
+                    },
                     status="completed" if gemini_active else "skipped",
                 ).to_dict()
             )
@@ -1841,9 +2332,12 @@ def _emit_node_step(
             "score": score,
             "ats_score": score,
             "similarity_score": similarity_score,
+            "page_count": review.get("page_count"),
             "mode": review_mode,
             "groq_agent_used": bool(review.get("groq_agent_used", False)),
             "mcp_invoked_by_groq": bool(review.get("mcp_invoked_by_groq", False)),
+            "evals": review.get("evals") or {},
+            "can_open_in_editor": bool(review.get("can_open_in_editor", False)),
         }
         if not review.get("passed"):
             data_payload["feedback"] = review.get("feedback", "")
@@ -1853,7 +2347,16 @@ def _emit_node_step(
     elif node == "compile_pdf":
         if values["pdf_success"]:
             steps_out.append(
-                JDPipelineStep("pdf", "✅ PDF compiled successfully!", 95, status="completed").to_dict()
+                JDPipelineStep(
+                    "pdf",
+                    "✅ PDF compiled successfully!",
+                    95,
+                    {
+                        "page_count": values.get("page_count"),
+                        "pdf_size_bytes": values.get("pdf_size_bytes", 0),
+                    },
+                    status="completed",
+                ).to_dict()
             )
         else:
             steps_out.append(
@@ -1889,14 +2392,15 @@ async def _stream_graph_execution(
             if "__interrupt__" in update:
                 interrupt_val = update["__interrupt__"][0]
                 payload = getattr(interrupt_val, "value", interrupt_val)
+                stage_name = payload.get("stage") if isinstance(payload, dict) else ""
                 yield {
                     "type": "hitl_required",
                     "thread_id": state.get("thread_id"),
-                    "percent": 86,
+                    "percent": 86 if stage_name == "verification_failed" else 68,
                     "message": (
-                        "Verification failed — verify content and retry with a new prompt."
-                        if isinstance(payload, dict) and payload.get("stage") == "verification_failed"
-                        else "Review chosen projects, work experience, skills, and prompt."
+                        "Low ATS score or verification check failed — review options (different template, different GitHub repo, or new prompt)."
+                        if stage_name == "verification_failed"
+                        else "Sample LaTeX resume generated — review the sample resume, JD match evals, and approve or refine."
                     ),
                     "hitl_payload": payload if isinstance(payload, dict) else {"value": payload},
                 }
@@ -1911,13 +2415,20 @@ async def _stream_graph_execution(
                     yield step_dict
                 state.update(values)
 
-    result = _jd_result_from_state(state)
+    result = _jd_result_from_state(state, pop_pdf=True)
     yield {
         "type": "done",
         "resume_id": state.get("resume_id"),
         "thread_id": state.get("thread_id"),
         "langsmith_run_id": state.get("langsmith_run_id"),
         "review_score": result.review_score,
+        "ats_score": (result.review or {}).get("ats_score", result.review_score),
+        "jd_match_score": (result.review or {}).get("similarity_score", result.review_score),
+        "page_count": (result.review or {}).get("page_count") or state.get("page_count"),
+        "evals": result.evals,
+        "can_open_in_editor": result.can_open_in_editor,
+        "template_key": result.template_key,
+        "template_selection_mode": result.template_selection_mode,
         "iterations": result.iterations,
         "pdf_success": result.pdf_success,
         "repos_used": len(result.github_repos),
@@ -1949,9 +2460,19 @@ async def run_jd_pipeline_stream(
     hitl_approved: Optional[bool] = None,
     max_auto_retries: int = MAX_AUTO_RETRIES_ON_HITL,
     thread_id: Optional[str] = None,
+    sync_selected_to_supermemory: bool = False,
 ) -> AsyncGenerator[dict, None]:
     """Stream progress updates while the new multi-agent LangGraph runs."""
     configure_langsmith_env(settings)
+    if (
+        sync_selected_to_supermemory
+        and selected_github_repos
+        and not (os.environ.get("PYTEST_CURRENT_TEST") and httpx.AsyncClient is _REAL_HTTPX_ASYNC_CLIENT)
+    ):
+        try:
+            await sync_selected_repos_to_memory(user_id, selected_github_repos)
+        except Exception as exc:
+            logger.warning("Selected repo SuperMemory sync skipped: %s", exc)
     state = _initial_jd_state(
         job_role,
         company,

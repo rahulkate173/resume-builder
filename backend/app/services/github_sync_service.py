@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -27,6 +28,7 @@ from app.services.github_oauth_service import (
 )
 from app.services.secrets_service import (
     get_active_groq_context,
+    has_effective_supermemory,
     use_user_github_context,
     use_user_groq_context,
     use_user_supermemory_context,
@@ -41,6 +43,15 @@ MANIFEST_CANDIDATES = (
     "go.mod",
 )
 README_CANDIDATES = ("README.md", "readme.md")
+_REAL_HTTPX_ASYNC_CLIENT = httpx.AsyncClient
+
+def _extract_profile_github_username(profile: dict[str, Any]) -> str:
+    raw = str(profile.get("github_username") or profile.get("github") or "").strip().rstrip("/")
+    if not raw:
+        return ""
+    if "github.com/" in raw:
+        raw = raw.split("github.com/", 1)[1].split("/", 1)[0]
+    return raw.removeprefix("@").strip()
 
 _DISTILL_SYSTEM = (
     "You compress a GitHub repository's metadata, manifest, and README into a concise "
@@ -217,15 +228,18 @@ async def distill_repo_brief_with_groq(
             from langchain_groq import ChatGroq
 
             configure_langsmith_env(settings)
-            llm = ChatGroq(
-                api_key=api_key,
-                model=model_name,
-                base_url=base_url,
-                temperature=0.1,
-                max_tokens=320,
-                timeout=timeout,
-                max_retries=1,
-            )
+            groq_kwargs: dict[str, Any] = {
+                "api_key": api_key,
+                "model": model_name,
+                "base_url": base_url,
+                "temperature": 0.1,
+                "max_tokens": 320,
+                "timeout": timeout,
+                "max_retries": 1,
+            }
+            if "qwen" in str(model_name).lower():
+                groq_kwargs["reasoning_effort"] = "none"
+            llm = ChatGroq(**groq_kwargs)
             repo_name = str(repo.get("full_name") or repo.get("name") or "")
             msg = await llm.ainvoke(
                 [SystemMessage(content=_DISTILL_SYSTEM), HumanMessage(content=user_prompt)],
@@ -313,16 +327,17 @@ async def sync_user_github_repositories(
     """
     configure_langsmith_env(get_settings())
     async with use_user_github_context(user_id) as gh_ctx, use_user_supermemory_context(user_id):
+        db = get_db()
+        profile = await db.profiles.find_one({"user_id": user_id}) or {}
         token = gh_ctx.access_token
-        if not token:
+        profile_username = _extract_profile_github_username(profile)
+        if not token and not profile_username:
             raise GitHubOAuthError(
                 401,
                 "github_not_connected",
                 "GitHub is not connected. Authorize GitHub to sync your repositories.",
             )
 
-        db = get_db()
-        profile = await db.profiles.find_one({"user_id": user_id}) or {}
         sync_state: dict[str, dict[str, Any]] = dict(profile.get("github_sync_state") or {})
 
         raw_cached = profile.get("github_synced_repos") or []
@@ -335,17 +350,20 @@ async def sync_user_github_repositories(
             cached_by_name = dict(raw_cached)
 
         effective_client = client_cls or httpx.AsyncClient
-        headers = {
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-        }
+        headers: dict[str, str] = {"Accept": "application/vnd.github+json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if gh_ctx.source == "user_oauth" or not profile_username:
+            repos_endpoint = f"{GITHUB_API_BASE}/user/repos"
+        else:
+            repos_endpoint = f"{GITHUB_API_BASE}/users/{profile_username}/repos"
 
         discovered_repos: list[dict[str, Any]] = []
         try:
             async with effective_client(timeout=20.0, headers=headers) as client:
                 for page in range(1, 11):
                     resp = await client.get(
-                        f"{GITHUB_API_BASE}/user/repos",
+                        repos_endpoint,
                         params={
                             "type": "owner",
                             "sort": "pushed",
@@ -399,6 +417,18 @@ async def sync_user_github_repositories(
                         and prev_entry.get("pushed_at") == pushed_at
                         and full_name in cached_by_name
                     ):
+                        # Backfill Supermemory if a previous sync cached the brief but Supermemory failed/was unconfigured
+                        if not prev_entry.get("supermemory_synced") and has_effective_supermemory():
+                            cached_rec = cached_by_name[full_name]
+                            backfill_ok = await upsert_repo_memory(
+                                user_id,
+                                cached_rec,
+                                str(cached_rec.get("summary") or cached_rec.get("context_summary") or cached_rec.get("description") or ""),
+                                client_cls=supermemory_client_cls,
+                            )
+                            prev_entry["supermemory_synced"] = bool(backfill_ok)
+                            if backfill_ok:
+                                supermemory_upserted += 1
                         skipped_unchanged += 1
                         continue
 
@@ -411,7 +441,7 @@ async def sync_user_github_repositories(
                         has_readme,
                     ) = await _fetch_repo_artifacts(client, full_name)
 
-                    if not has_readme and not has_manifest:
+                    if not has_readme and not has_manifest and selected_filter is None:
                         skipped_no_artifacts += 1
                         continue
 
@@ -450,21 +480,21 @@ async def sync_user_github_repositories(
                         "synced_at": now_iso,
                     }
 
-                    sync_state[full_name] = {
-                        "pushed_at": pushed_at,
-                        "synced_at": now_iso,
-                        "has_readme": has_readme,
-                        "has_manifest": has_manifest,
-                    }
-                    cached_by_name[full_name] = brief_record
-                    synced_count += 1
-
                     upserted = await upsert_repo_memory(
                         user_id,
                         brief_record,
                         brief,
                         client_cls=supermemory_client_cls,
                     )
+                    sync_state[full_name] = {
+                        "pushed_at": pushed_at,
+                        "synced_at": now_iso,
+                        "has_readme": has_readme,
+                        "has_manifest": has_manifest,
+                        "supermemory_synced": bool(upserted),
+                    }
+                    cached_by_name[full_name] = brief_record
+                    synced_count += 1
                     if upserted:
                         supermemory_upserted += 1
         except GitHubOAuthError:
@@ -480,6 +510,17 @@ async def sync_user_github_repositories(
             reverse=True,
         )
 
+        sync_summary = {
+            "status": "completed",
+            "total_discovered": len(discovered_repos),
+            "synced": synced_count,
+            "supermemory_upserted": supermemory_upserted,
+            "skipped_unchanged": skipped_unchanged,
+            "skipped_noise": skipped_noise,
+            "skipped_no_artifacts": skipped_no_artifacts,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
         await db.profiles.update_one(
             {"user_id": user_id},
             {
@@ -487,11 +528,24 @@ async def sync_user_github_repositories(
                     "user_id": user_id,
                     "github_sync_state": sync_state,
                     "github_synced_repos": ordered_briefs,
+                    "github_sync_last_run": sync_summary,
                     "updated_at": datetime.now(timezone.utc).replace(tzinfo=None),
                 }
             },
             upsert=True,
         )
+
+        # Dual-write Canonical Project Records cleanly without breaking mock isolation
+        try:
+            from app.agents.ingestion_orchestrator import save_canonical_projects_for_user
+
+            await save_canonical_projects_for_user(
+                user_id,
+                ordered_briefs,
+                supermemory_synced=supermemory_upserted > 0,
+            )
+        except Exception as exc:
+            logger.debug("Canonical project dual-write skipped for user %s: %s", user_id, exc)
 
         return {
             "status": "completed",
@@ -521,18 +575,73 @@ async def sync_selected_repos_to_memory(
         for r in (selected_repos or [])
         if isinstance(r, dict) and (r.get("full_name") or r.get("name"))
     ]
-    return await sync_user_github_repositories(
-        user_id,
-        include_private=True,
-        include_forks=False,
-        repo_full_names=full_names or None,
-        client_cls=client_cls,
-        supermemory_client_cls=supermemory_client_cls,
-    )
+    try:
+        res = await sync_user_github_repositories(
+            user_id,
+            include_private=True,
+            include_forks=False,
+            repo_full_names=full_names or None,
+            client_cls=client_cls,
+            supermemory_client_cls=supermemory_client_cls,
+        )
+        if res.get("synced", 0) > 0 or res.get("supermemory_upserted", 0) > 0:
+            return res
+    except GitHubOAuthError:
+        pass
+
+    # Fallback: distill & upsert directly from the passed selected_repos metadata
+    if not selected_repos:
+        return {"status": "completed", "synced": 0, "supermemory_upserted": 0, "repositories": []}
+
+    upserted_count = 0
+    distilled_records: list[dict[str, Any]] = []
+    async with use_user_supermemory_context(user_id):
+        for repo in selected_repos:
+            if not isinstance(repo, dict):
+                continue
+            name = str(repo.get("name") or "").strip()
+            full_name = str(repo.get("full_name") or name).strip()
+            if not full_name:
+                continue
+            langs = [str(x) for x in (repo.get("languages") or ([repo.get("language")] if repo.get("language") else [])) if x]
+            brief, skills = await distill_repo_brief_with_groq(
+                user_id=user_id,
+                repo=repo,
+                languages=langs,
+                manifest_name="",
+                manifest_text="",
+                readme_text=str(repo.get("context_summary") or repo.get("description") or ""),
+            )
+            record = {
+                **repo,
+                "name": name or full_name.split("/")[-1],
+                "full_name": full_name,
+                "description": brief,
+                "context_summary": brief,
+                "summary": brief,
+                "languages": langs,
+                "skills": skills,
+            }
+            distilled_records.append(record)
+            if await upsert_repo_memory(user_id, record, brief, client_cls=supermemory_client_cls):
+                upserted_count += 1
+
+    return {
+        "status": "completed",
+        "synced": len(distilled_records),
+        "supermemory_upserted": upserted_count,
+        "repositories": distilled_records,
+    }
 
 
 async def run_background_github_sync(user_id: str) -> None:
-    """Safe background wrapper invoked right after GitHub OAuth connect callback."""
+    """
+    Safe background worker invoked when the user connects GitHub or saves their
+    profile LinkedIn/GitHub info: fetches all repos, distills each with Groq,
+    and dumps them into per-user Supermemory.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST") and httpx.AsyncClient is _REAL_HTTPX_ASYNC_CLIENT:
+        return
     try:
         await sync_user_github_repositories(user_id)
     except Exception:

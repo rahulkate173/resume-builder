@@ -8,16 +8,23 @@ and enforces ATS score > 80 and JD similarity score > 75.
 from __future__ import annotations
 
 import asyncio
+from functools import lru_cache
+import glob
 import json
+import logging
 import os
+from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from typing import Any, Optional
 
 from app.agents.fallback import fallback_ats_audit, fallback_parse_jd
 from app.core.langsmith import traceable
+
+logger = logging.getLogger(__name__)
 
 ATS_SCORE_THRESHOLD = 80
 SIMILARITY_SCORE_THRESHOLD = 75
@@ -63,17 +70,64 @@ def _build_feedback(
     return ". ".join(parts)
 
 
+@lru_cache(maxsize=1)
+def _resolve_ats_mcp_command() -> Optional[tuple[str, list[str]]]:
+    """
+    Resolve `@veriworkly/ats-engine-mcp` directly to `node <dist/index.js>` when cached
+    to avoid ~15s+ `npx -y` wrapper overhead on every verification turn.
+    """
+    node_bin = shutil.which("node")
+    if node_bin:
+        candidates: list[Path] = []
+        # 1. Local node_modules (backend or repo root)
+        here = Path(__file__).resolve()
+        for parent in here.parents[:5]:
+            candidates.append(parent / "node_modules" / "@veriworkly" / "ats-engine-mcp" / "dist" / "index.js")
+        # 2. npm cache _npx directories
+        cache_roots: list[str] = []
+        for env_var in ("npm_config_cache", "NPM_CONFIG_CACHE"):
+            if os.environ.get(env_var):
+                cache_roots.append(os.environ[env_var])
+        try:
+            npm_bin = shutil.which("npm.cmd" if sys.platform == "win32" else "npm")
+            if npm_bin:
+                out = subprocess.check_output([npm_bin, "config", "get", "cache"], text=True, timeout=5.0).strip()
+                if out and out != "undefined":
+                    cache_roots.append(out)
+        except Exception:
+            pass
+        if os.environ.get("LOCALAPPDATA"):
+            cache_roots.append(os.path.join(os.environ["LOCALAPPDATA"], "npm-cache"))
+        cache_roots.append(os.path.expanduser("~/.npm"))
+
+        for root in dict.fromkeys(cache_roots):
+            pattern = os.path.join(root, "_npx", "*", "node_modules", "@veriworkly", "ats-engine-mcp", "dist", "index.js")
+            for match in glob.glob(pattern):
+                candidates.append(Path(match))
+
+        for entry in candidates:
+            if entry.is_file():
+                return node_bin, [str(entry)]
+
+    npx_cmd = "npx.cmd" if sys.platform == "win32" else "npx"
+    if shutil.which(npx_cmd) is not None:
+        return npx_cmd, ["-y", "@veriworkly/ats-engine-mcp"]
+    return None
+
+
 async def _call_ats_engine_mcp(arguments: dict[str, Any]) -> dict[str, Any]:
     """Spawn `@veriworkly/ats-engine-mcp` via stdio MCP and invoke `check_resume`."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    command = "npx.cmd" if sys.platform == "win32" else "npx"
-    if shutil.which(command) is None:
+    resolved = _resolve_ats_mcp_command()
+    if resolved is None:
+        command = "npx.cmd" if sys.platform == "win32" else "npx"
         raise FileNotFoundError(f"{command} is not installed on this server")
+    command, args = resolved
     server_params = StdioServerParameters(
         command=command,
-        args=["-y", "@veriworkly/ats-engine-mcp"],
+        args=args,
     )
 
     async def _run() -> dict[str, Any]:
@@ -81,12 +135,17 @@ async def _call_ats_engine_mcp(arguments: dict[str, Any]) -> dict[str, Any]:
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 result = await session.call_tool("check_resume", arguments)
-                if getattr(result, "isError", False):
+                is_err = getattr(result, "is_error", None)
+                if is_err is None:
+                    is_err = getattr(result, "isError", False)
+                if is_err:
                     err_text = " ".join(
                         getattr(item, "text", "") for item in (result.content or [])
                     ).strip()
                     raise RuntimeError(err_text or "ats-engine-mcp returned tool error.")
-                structured = getattr(result, "structuredContent", None)
+                structured = getattr(result, "structured_content", None)
+                if structured is None:
+                    structured = getattr(result, "structuredContent", None)
                 if isinstance(structured, dict):
                     return structured
                 for item in result.content or []:
@@ -213,7 +272,19 @@ def _deterministic_fallback_eval(
     }
 
 
-@traceable(name="ats_engine_mcp_evaluate", run_type="tool")
+def _sanitize_ats_trace_inputs(inputs: dict[str, Any]) -> dict[str, Any]:
+    raw_pdf = inputs.get("pdf_bytes")
+    cleaned = {k: v for k, v in inputs.items() if k != "pdf_bytes"}
+    cleaned["has_pdf_bytes"] = bool(raw_pdf)
+    cleaned["pdf_size_bytes"] = len(raw_pdf) if isinstance(raw_pdf, (bytes, bytearray)) else 0
+    return cleaned
+
+
+@traceable(
+    name="ats_engine_mcp_evaluate",
+    run_type="tool",
+    process_inputs=_sanitize_ats_trace_inputs,
+)
 async def evaluate_resume_with_ats_mcp(
     *,
     pdf_bytes: Optional[bytes],

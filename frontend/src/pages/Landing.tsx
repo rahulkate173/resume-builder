@@ -12,7 +12,7 @@ import { applyDocumentTheme, readStoredDarkTheme } from '@/utils/theme'
 
 type BackendStatus = 'checking' | 'online' | 'offline'
 
-export default function Landing({ backendStatus: _backendStatus }: { backendStatus?: BackendStatus }) {
+export default function Landing({ backendStatus }: { backendStatus?: BackendStatus }) {
   const [isDark, setIsDark] = useState<boolean>(readStoredDarkTheme)
 
   const toggleTheme = () => {
@@ -60,7 +60,7 @@ export default function Landing({ backendStatus: _backendStatus }: { backendStat
               </div>
             </div>
 
-            <AsciiResumeArt />
+            <AsciiResumeArt backendStatus={backendStatus} />
           </div>
         </section>
 

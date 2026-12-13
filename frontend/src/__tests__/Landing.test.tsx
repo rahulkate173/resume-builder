@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { BrowserRouter } from 'react-router-dom'
 import Landing from '@/pages/Landing'
+import AsciiResumeArt, { BACKEND_HEALTH_URL } from '@/components/landing/AsciiResumeArt'
 
 const mockBackendStatus = 'online' as const
 
@@ -77,5 +78,32 @@ describe('Landing page', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Switch to dark mode' })[0])
     expect(screen.getAllByRole('button', { name: 'Switch to light mode' }).length).toBeGreaterThan(0)
     expect(window.localStorage.getItem('app-theme')).toBe('dark')
+  })
+
+  it('renders halftone canvas animation, pause toggle, and green live dot for the Render backend', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: 'healthy' }),
+    } as Response)
+
+    const { rerender } = render(<AsciiResumeArt />)
+
+    expect(screen.getByLabelText('Halftone resume silhouette animation')).toBeTruthy()
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(BACKEND_HEALTH_URL, { method: 'GET' })
+      expect(screen.getByTestId('backend-live-dot').className).toContain('bg-emerald-500')
+    })
+    expect(screen.getByText('live')).toBeTruthy()
+
+    const pauseBtn = screen.getByRole('button', { name: 'Pause animation' })
+    fireEvent.click(pauseBtn)
+    expect(screen.getByRole('button', { name: 'Play animation' })).toBeTruthy()
+
+    rerender(<AsciiResumeArt backendStatus="offline" />)
+    expect(screen.getByTestId('backend-live-dot').className).toContain('bg-red-500')
+    expect(screen.getByText('offline')).toBeTruthy()
+
+    fetchSpy.mockRestore()
   })
 })

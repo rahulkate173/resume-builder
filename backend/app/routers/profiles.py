@@ -5,11 +5,11 @@ Profile CRUD + PDF resume upload/parse endpoints.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
@@ -17,7 +17,11 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.profile import ProfileUpdateRequest, UserProfile
 from app.services.github_oauth_service import GitHubOAuthError
-from app.services.github_sync_service import sync_user_github_repositories
+from app.agents.ingestion_orchestrator import run_ingestion_orchestrator
+from app.services.github_sync_service import (
+    run_background_github_sync,
+    sync_user_github_repositories,
+)
 from app.services.resume_parser_service import (
     extract_pdf_text_and_links,
     parse_resume_text_to_profile,
@@ -38,6 +42,13 @@ class GitHubSyncRequest(BaseModel):
     include_private: bool = True
     include_forks: bool = False
     repo_full_names: Optional[list[str]] = None
+
+
+class ProfileIngestRequest(BaseModel):
+    include_private: bool = True
+    include_forks: bool = False
+    repo_full_names: Optional[list[str]] = None
+    linkedin_import: Optional[dict] = None
 
 
 @router.get("/me")
@@ -127,9 +138,26 @@ async def sync_github_repositories(
         ) from exc
 
 
+@router.post("/ingest")
+async def ingest_profile_and_projects(
+    body: Optional[ProfileIngestRequest] = Body(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    """Run the Ingestion & Memory Orchestrator (LinkedIn + GitHub -> Canonical DB + SuperMemory)."""
+    req = body or ProfileIngestRequest()
+    return await run_ingestion_orchestrator(
+        current_user["sub"],
+        repo_full_names=req.repo_full_names,
+        include_private=req.include_private,
+        include_forks=req.include_forks,
+        linkedin_import=req.linkedin_import,
+    )
+
+
 @router.put("/me")
 async def update_my_profile(
     body: ProfileUpdateRequest,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ):
     db = get_db()
@@ -138,8 +166,17 @@ async def update_my_profile(
            ([item.model_dump() if hasattr(item, "model_dump") else item for item in v] if isinstance(v, list) else v)
         for k, v in body.model_dump(exclude_none=True).items()
     }
+    if update_data.get("github") and not update_data.get("github_username"):
+        raw_gh = str(update_data["github"]).strip().rstrip("/")
+        if "github.com/" in raw_gh:
+            update_data["github_username"] = raw_gh.split("github.com/", 1)[1].split("/", 1)[0].removeprefix("@")
+    if update_data.get("linkedin") and not update_data.get("linkedin_username"):
+        raw_li = str(update_data["linkedin"]).strip().rstrip("/")
+        if "linkedin.com/in/" in raw_li:
+            update_data["linkedin_username"] = raw_li.split("linkedin.com/in/", 1)[1].split("/", 1)[0].removeprefix("@")
+
     update_data["user_id"] = current_user["sub"]
-    update_data["updated_at"] = datetime.utcnow()
+    update_data["updated_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
 
     result = await db.profiles.update_one(
         {"user_id": current_user["sub"]},
@@ -151,6 +188,18 @@ async def update_my_profile(
 
     profile = await db.profiles.find_one({"user_id": current_user["sub"]})
     profile.pop("_id", None)
+
+    touched_social = any(
+        k in update_data
+        for k in ("github", "github_username", "linkedin", "linkedin_username")
+    )
+    has_github_ref = bool(
+        (profile.get("github_username") or "").strip()
+        or (profile.get("github") or "").strip()
+    )
+    if touched_social and has_github_ref:
+        background_tasks.add_task(run_background_github_sync, current_user["sub"])
+
     return profile
 
 

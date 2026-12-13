@@ -160,11 +160,14 @@ async def list_user_authorized_repos(
 @github_oauth_router.put("/selected-repos", response_model=GitHubOAuthStatusResponse)
 async def save_selected_authorized_repos(
     body: GitHubSelectReposRequest,
+    background_tasks: BackgroundTasks,
     current_user: dict = Depends(get_current_user),
 ):
-    """Persist only the repositories the user explicitly selects for resume context."""
+    """Persist selected repositories and trigger background Groq distillation into Supermemory."""
     try:
-        return await update_selected_repositories(current_user["sub"], body.repositories)
+        status_resp = await update_selected_repositories(current_user["sub"], body.repositories)
+        background_tasks.add_task(run_background_github_sync, current_user["sub"])
+        return status_resp
     except GitHubOAuthError as exc:
         raise _to_http_exception(exc) from exc
 

@@ -139,7 +139,16 @@ class _InMemoryCollection:
             self._docs.append(target)
 
         for k, v in (update.get("$set") or {}).items():
-            target[k] = copy.deepcopy(v)
+            if "." in k:
+                parts = k.split(".")
+                cur = target
+                for part in parts[:-1]:
+                    if not isinstance(cur.get(part), dict):
+                        cur[part] = {}
+                    cur = cur[part]
+                cur[parts[-1]] = copy.deepcopy(v)
+            else:
+                target[k] = copy.deepcopy(v)
         for k, delta in (update.get("$inc") or {}).items():
             target[k] = (target.get(k) or 0) + delta
         return SimpleNamespace(matched_count=1, modified_count=1, acknowledged=True)
@@ -150,6 +159,10 @@ class _InMemoryCollection:
                 self._docs.pop(idx)
                 return SimpleNamespace(deleted_count=1, acknowledged=True)
         return SimpleNamespace(deleted_count=0, acknowledged=True)
+
+    async def count_documents(self, filt: Optional[dict[str, Any]] = None) -> int:
+        f = filt or {}
+        return sum(1 for doc in self._docs if _matches_filter(doc, f))
 
 
 class _InMemoryDatabase:
