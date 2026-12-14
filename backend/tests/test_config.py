@@ -88,3 +88,4 @@ def test_default_allowed_origins_include_local_and_production():
     assert "http://localhost:5173" in settings.allowed_origins
     assert "http://127.0.0.1:5173" in settings.allowed_origins
     assert "https://resume-builder-rho-sooty.vercel.app" in settings.allowed_origins
+    assert "https://buildcv-team.vercel.app" in settings.allowed_origins

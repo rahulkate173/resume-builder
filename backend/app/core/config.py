@@ -57,6 +57,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "http://localhost:80",
         "https://resume-builder-rho-sooty.vercel.app",
+        "https://buildcv-team.vercel.app",
     ]
 
     # ── MongoDB ──────────────────────────────────────────────────────────

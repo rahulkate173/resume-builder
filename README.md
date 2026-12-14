@@ -13,7 +13,7 @@
 
 <br />
 
-[![Open Live App](https://img.shields.io/badge/Live_Demo-buildcv.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://resume-builder-rho-sooty.vercel.app/)
+[![Open Live App](https://img.shields.io/badge/Live_Demo-buildcv--team.vercel.app-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://buildcv-team.vercel.app/)
 
 </div>
 
