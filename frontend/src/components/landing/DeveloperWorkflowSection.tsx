@@ -28,7 +28,7 @@ buildcv tailor --role "Backend Engineer" --template executive --compile pdf`,
     step1Title: '1. Authorize minimum-scope GitHub login or private repo sync',
     step1Code: `# Login uses read-only identity scopes (read:user, user:email)
 POST /api/v1/auth/github/start
-{"redirect_uri": "https://resume-builder-rho-sooty.vercel.app/auth/github/callback"}`,
+{"redirect_uri": "https://buildcv-team.vercel.app/auth/github/callback"}`,
     step2Title: '2. Select authorized repos & rank against the job description',
     step2Code: `# Cache repo metadata in Supermemory & pick Top-4 projects
 PUT /api/v1/github/oauth/selected-repos
