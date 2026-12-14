@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState } from 'react'
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useMatch } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 import { healthApi } from '@/api/client'
 import { useAuthStore } from '@/store/useAuthStore'
@@ -16,6 +16,7 @@ import Secrets from '@/pages/Secrets'
 import GitHubCallbackPage from '@/pages/GitHubCallbackPage'
 import GoogleCallbackPage from '@/pages/GoogleCallbackPage'
 import Navbar from '@/components/Navbar'
+import ResumeChatbotDrawer from '@/components/copilot/ResumeChatbotDrawer'
 
 export type BackendStatus = 'checking' | 'online' | 'offline'
 
@@ -31,6 +32,8 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
 
 function AppRoutes() {
   const location = useLocation()
+  const token = useAuthStore((s) => s.token)
+  const editorMatch = useMatch('/editor/:id')
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('checking')
 
   useLayoutEffect(() => {
@@ -108,6 +111,13 @@ function AppRoutes() {
         {/* Catch-all */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      {token &&
+        location.pathname !== '/' &&
+        location.pathname !== '/login' &&
+        location.pathname !== '/register' &&
+        !location.pathname.startsWith('/auth/') && (
+          <ResumeChatbotDrawer resumeId={editorMatch?.params?.id ?? null} />
+        )}
     </>
   )
 }

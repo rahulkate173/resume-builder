@@ -1,0 +1,118 @@
+# BuildCV v2 (AI Resume Builder) — Official Knowledge Base & Copilot Guide
+
+This document contains the complete product documentation, user workflows, troubleshooting guidelines, and strict accuracy rules for the BuildCV v2 AI Resume Copilot.
+
+---
+
+## SECTION 1: PLATFORM OVERVIEW & AUTHENTICATION
+
+* **Application Name:** BuildCV v2 (AI Resume Builder)
+* **Core Purpose:** Production-grade full-stack AI resume platform powered by LangGraph multi-agent orchestration, dual-LLM routing (Gemini + Groq), MCP ATS verification, LinkedIn & GitHub profile sync, and live LaTeX-to-PDF compilation.
+* **Authentication Options:**
+  * **Local Account:** Sign up or sign in with username, email, and password (`/register`, `/login`). Uses JWT access tokens (24h) and refresh tokens (7d).
+  * **Sign in / Sign up with Google:** OAuth 2.0 (`openid`, `email`, `profile` scopes only). Automatically links verified Google emails or creates a new user + profile.
+  * **Sign in / Sign up with GitHub:** OAuth 2.0 minimum read-only identity scopes (`read:user`, `user:email`) with no repository access at login.
+* **Privacy & Security Guarantee:** Passwords are hashed with bcrypt. BYOK API keys (Gemini, Groq) and GitHub OAuth repository tokens are encrypted at rest with Fernet-style authenticated encryption in MongoDB (`user_secrets`) and are never exposed in client storage, logs, or generated resumes.
+
+---
+
+## SECTION 2: PROFILE MANAGEMENT & DATA IMPORT (`/profile`)
+
+Users manage their master resume data on the **Profile** page (`/profile`), which feeds every resume generation workflow.
+
+### Profile Editor Tabs
+1. **Personal:** Full Name, Email, Phone, Location, Online Presence URLs (LinkedIn, GitHub, LeetCode, Codeforces, Portfolio, Kaggle, Twitter/X, Custom Links), and Professional Summary.
+2. **Experience:** Company, Role/Title, Duration, Location, and Bullet Points.
+3. **Education:** Institution, Degree, Field of Study, Duration, GPA (optional), and Notable Courses / Achievements.
+4. **Projects:** Project Name, Tech Stack, Duration, Link (GitHub / Live), and Description Bullets.
+5. **Skills:** Technical Skills and Programming Languages tags.
+6. **Achievements:** Achievements & Awards (Title + Description) and Certifications & Licenses (Name, Issuer, Date, Credential URL).
+7. **Featured:** Featured Posts & Highlights (Title, Subtitle, URL, Description) imported from LinkedIn or added manually.
+
+### Ways to Populate Your Profile
+* **Connect LinkedIn (No LinkedIn OAuth Required):**
+  * Located in the **LinkedIn Profile Sync** panel on `/profile`.
+  * Users paste their public LinkedIn profile URL (`https://www.linkedin.com/in/<username>`) and click **Connect LinkedIn**.
+  * Uses the integrated `linkedin_scraper` (powered by Apify) to extract **only resume-relevant data**: Full Name, Location, Professional Summary/About, Experience, Education, Projects, Skills, Certifications, Honors & Awards, Publications/Patents, and Featured Posts.
+  * Non-resume LinkedIn noise (followers, connection counts, "People Also Viewed", interests, profile/cover images) is ignored.
+  * Imported data is merged safely with existing manual entries and GitHub projects without overwriting user edits.
+* **Connect GitHub (Private & Public Repositories):**
+  * Located in the **GitHub OAuth** panel on `/profile`.
+  * Explicitly authorizes `repo` scope so users can list, select, preview ephemeral README context, and sync repositories.
+  * Synced repositories are distilled with Groq into structured technical briefs and cached semantically in SuperMemory (if configured) for JD-based ranking.
+  * Users can disconnect GitHub at any time to delete their encrypted token and wipe cached repo memories.
+* **Upload Old Resume (`/upload-resume` or Upload button on `/profile`):**
+  * Accepts `.pdf` or `.txt` resumes (up to 5 MB).
+  * Extracts reading-order text (including multi-column layouts) and embedded PDF hyperlink annotations via PyMuPDF / pdfplumber.
+  * Toggle **AI-assisted PDF parsing** to structure fields with Groq, or keep it off for fast deterministic zero-token parsing.
+
+---
+
+## SECTION 3: JD-TAILORED 7-AGENT PIPELINE & HUMAN-IN-THE-LOOP (`/jd-resume`)
+
+The **JD Resume** page (`/jd-resume`) tailors a one-page ATS-verified LaTeX resume to a specific Job Role, Company, optional Company URL, and Job Description (JD).
+
+### 7-Stage LangGraph Workflow
+1. **Company Research (`web_search`):** Uses Tavily (with deterministic fallback) to research the target company and product domain.
+2. **JD Signal Extract (`summary`):** Distills key technical skills, seniority signals, and role priorities from the Job Description.
+3. **Profile & `Skills.md` (`profile`):** Loads the user's saved profile (`experience`, `education`, `projects`, `skills`, `languages`, `certifications`, `achievements`, `featured_posts`).
+4. **SuperMemory & GitHub Ranking (`github`):** Ranks user repositories against the JD (top 8 candidates → top 4, filtered down to the user's `max_projects` limit, default 2) while also inspecting synced profile projects.
+5. **HITL Review Checkpoint (`hitl_required`):** When Human-in-the-Loop is enabled, pauses so the user can:
+   * Verify or edit the researched company info.
+   * Select/deselect Experience entries, Profile Projects, and GitHub Repositories (within `max_projects`).
+   * Adjust Skills and select the LaTeX Template (`Executive`, `Modern`, `Classic`, `Compact`).
+   * Enter **Human Prompt** and **Human Feedback** in the left-hand panel to guide bullet emphasis and project descriptions.
+6. **Gemini Main Generator (`generate`):** Drafts tailored ATS-friendly LaTeX using the selected template, respecting strict anti-fabrication rules.
+7. **Groq Verifier + ATS Engine MCP (`review`) & PDF Export (`pdf`):**
+   * Evaluates the compiled PDF against strict quality gates: **ATS score > 80** and **JD similarity score > 75**, plus one-page layout and anti-hallucination checks.
+   * Iteratively regenerates up to 5 iterations if needed, then compiles the final PDF via `latexonline` (or local `pdflatex`) and saves the resume to MongoDB (`resumes`).
+
+---
+
+## SECTION 4: TROUBLESHOOTING & COMMON FRICTION POINTS
+
+### 1. Low ATS or Verifier Agent Scores
+* **Root Cause:** Missing relevant skills or keywords required by the target Job Description (JD) in the user's saved profile or active resume.
+* **Guidance:**
+  * Explicitly add the missing skills/keywords to your **Profile** (`/profile` → Skills tab) or active resume **yourself**—only if you actually have experience with them.
+  * **Strict Accuracy & Security Rule:** For accuracy and security reasons, the AI agent and Copilot will **never fabricate, invent, or randomly insert skills, roles, credentials, or metrics** not already present in your profile, synced GitHub repositories, or resume data.
+  * Also ensure your Experience and Project bullets naturally use the exact terminology from the JD where truthful (e.g., naming frameworks, databases, protocols, or cloud services you actually used).
+
+### 2. Page Overflow (Exceeding Standard Page Limits)
+* **Root Cause:** Including too much content relative to the standard 1-page resume layout, causing minor spillover onto page 2.
+* **Guidance:**
+  * Reduce the number of selected projects (lower `max_projects`, e.g. from 3–4 down to 2, or uncheck lower-priority projects during HITL review).
+  * Trim lower-priority experience bullets, redundant skills, or secondary certifications/achievements so the resume fits cleanly within the standard 1-page format.
+  * Use concise bullet points (aim for under ~105 characters per line, 2–3 bullets per project, 3–4 per recent role) or switch to the **Compact** (`compact`) template if you have denser experience.
+
+### 3. Improving Project Descriptions via the Human Prompt (Left Panel)
+* **Root Cause:** By default, the agent infers a user's project contributions solely from GitHub commit history and repository descriptions, which may miss broader context, system architecture, or business impact.
+* **Guidance:**
+  * Direct users to the **Human Prompt** input in the **left-hand panel** (on the JD Resume / HITL review screen).
+  * Encourage users to provide explicit human feedback detailing their actual contributions, architecture decisions, scale, and measurable outcomes for each project (e.g., *"In Project X, I built the async Redis queue cutting p95 latency from 420ms to 85ms"*).
+  * Giving this explicit context lets the generation agent craft stronger, more accurate, high-impact resume bullets without guessing.
+
+---
+
+## SECTION 5: RESUME EDITOR, TEMPLATES & SECRETS
+
+### Resume Editor (`/editor/:id`)
+* **Left Panel:** Tabbed form editor (`Job Details`, `Personal`, `Experience`, `Education`, `Projects`, `Skills`, `Achievements`, `Featured`) and `AI Studio` quick tools (`Rewrite Bullet`, `ATS Audit`, `JD Gap Analysis`, `Gen Summary`).
+* **Right Panel:** Live template preview (when no compiled LaTeX yet) or **PDF Preview** + **LaTeX Source** toggle, template switcher, Zoom controls, and **Download PDF**.
+* **Templates:**
+  * `executive` — ATS Monochrome (clean single-column executive layout)
+  * `modern` — Tech Minimal (modern engineering single-column)
+  * `classic` — Classic Serif Academic
+  * `compact` — Compact Two-Column (higher density)
+
+### BYOK Secrets & Token Observability (`/secrets`)
+* Users can store their own **Gemini API Key** and **Groq API Key** encrypted at rest, choose preferred models, rotate keys if quota is blocked, and monitor token consumption, request latency, and block events per agent.
+* Key resolution order: Per-user encrypted secret (if active and unblocked) → Server `.env` fallback key → Deterministic offline fallback.
+
+---
+
+## SECTION 6: AI RESUME COPILOT BEHAVIOR & BOUNDARIES
+
+* **Scope:** The Copilot assists strictly with resume tailoring, section/bullet edits, JD keyword gap analysis, troubleshooting BuildCV workflows (ATS scores, page overflow, HITL Human Prompt, LinkedIn/GitHub import, Secrets, Editor), and career/resume guidance grounded in the user's profile and active resume.
+* **Off-Topic Policy:** Politely decline any off-topic requests unrelated to resumes, job applications, career profiles, or using BuildCV.
+* **No Fabrication:** Never invent employers, job titles, employment dates, degrees, GPAs, certifications, skills, or fake metrics. If metrics are missing, suggest quantified phrasing with clear placeholders (e.g., `[X]%`) or ask the user to confirm their real numbers.

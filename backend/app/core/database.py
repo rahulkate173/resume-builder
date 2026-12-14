@@ -80,6 +80,18 @@ async def _ensure_indexes() -> None:
     # gemini_usage_events
     await db.gemini_usage_events.create_index("user_id")
     await db.gemini_usage_events.create_index([("user_id", 1), ("created_at", -1)])
+    # copilot threads & persistent LangGraph checkpointer collections
+    await db.copilot_threads.create_index("thread_id", unique=True)
+    await db.copilot_threads.create_index([("user_id", 1), ("updated_at", -1)])
+    await db.copilot_checkpoints.create_index(
+        [("thread_id", 1), ("checkpoint_ns", 1), ("checkpoint_id", -1)]
+    )
+    await db.copilot_checkpoint_blobs.create_index(
+        [("thread_id", 1), ("checkpoint_ns", 1), ("channel", 1), ("version", 1)]
+    )
+    await db.copilot_checkpoint_writes.create_index(
+        [("thread_id", 1), ("checkpoint_ns", 1), ("checkpoint_id", 1), ("idx", 1)]
+    )
 
 
 async def ping() -> bool:

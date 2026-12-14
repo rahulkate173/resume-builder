@@ -79,6 +79,7 @@ interface ResumeStore {
   agentSteps: Array<{ step: string; status: string; message: string }>
   suggestions: AgentSuggestion[]
   showAgentPanel: boolean
+  showCopilot: boolean
 
   setResume: (data: Partial<ResumeData>) => void
   setField: <K extends keyof ResumeData>(key: K, value: ResumeData[K]) => void
@@ -92,6 +93,8 @@ interface ResumeStore {
   rejectSuggestion: (id: string) => void
   clearSuggestions: () => void
   toggleAgentPanel: () => void
+  toggleCopilot: () => void
+  setShowCopilot: (open: boolean) => void
   markClean: () => void
 }
 
@@ -104,6 +107,7 @@ export const useResumeStore = create<ResumeStore>()((set, _get) => ({
   agentSteps: [],
   suggestions: [],
   showAgentPanel: false,
+  showCopilot: false,
 
   setResume: (data) =>
     set((s) => ({ resume: { ...s.resume, ...data }, isDirty: true })),
@@ -131,5 +135,7 @@ export const useResumeStore = create<ResumeStore>()((set, _get) => ({
   clearSuggestions: () => set({ suggestions: [] }),
 
   toggleAgentPanel: () => set((s) => ({ showAgentPanel: !s.showAgentPanel })),
+  toggleCopilot: () => set((s) => ({ showCopilot: !s.showCopilot })),
+  setShowCopilot: (open) => set({ showCopilot: open }),
   markClean: () => set({ isDirty: false }),
 }))
