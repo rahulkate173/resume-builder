@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Save, Download, Loader2, Bot, Layers, ChevronLeft, FileText, Code } from 'lucide-react'
+import { Save, Download, Loader2, Bot, Layers, ChevronLeft, FileText, Code, MessageSquareText } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { resumeApi, profileApi } from '@/api/client'
 import { useResumeStore } from '@/store/useResumeStore'
@@ -14,7 +14,7 @@ export default function Editor() {
   const navigate = useNavigate()
   const {
     resume, setResume, isDirty, markClean,
-    showAgentPanel, toggleAgentPanel,
+    showAgentPanel, toggleAgentPanel, showCopilot, toggleCopilot,
     activeTemplate: _activeTemplate, setActiveTemplate,
   } = useResumeStore()
 
@@ -237,6 +237,9 @@ export default function Editor() {
 
         {isDirty && <span className="text-xs text-amber-400 font-mono">● unsaved</span>}
 
+        <button onClick={toggleCopilot} className={`btn-ghost text-xs ${showCopilot ? 'text-[var(--gf-accent)] bg-white/5' : ''}`}>
+          <MessageSquareText className="w-3.5 h-3.5" /> AI Copilot
+        </button>
         <button onClick={toggleAgentPanel} className={`btn-ghost text-xs ${showAgentPanel ? 'text-white bg-white/5' : ''}`}>
           <Bot className="w-3.5 h-3.5" /> AI Studio
         </button>
