@@ -1,6 +1,9 @@
 <div align="center">
 
-# 🧠 buildCV
+<h1>
+  <img src="assests/logo.svg" alt="buildCV logo" width="28" height="28" align="absmiddle" />
+  buildCV
+</h1>
 
 **Build tailored, ATS-optimized 1-page technical resumes in minutes from your uploaded resume, GitHub repositories, LinkedIn profile, and any target job description.**
 
