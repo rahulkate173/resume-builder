@@ -25,6 +25,7 @@ HTTP client needed.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -33,13 +34,14 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.agents.llm import compute_exponential_backoff
 from app.core.config import get_settings
 from app.models.profile import UserProfile
 from app.services.resume_parser_service import (
     normalize_parsed_profile,
     parse_resume_text_to_profile,
 )
-from app.services.secrets_service import get_active_groq_context
+from app.services.secrets_service import get_active_groq_context, is_transient_groq_error
 
 logger = logging.getLogger(__name__)
 
@@ -133,24 +135,41 @@ class GroqPdfParserAgent:
             if fb not in candidate_models:
                 candidate_models.append(fb)
 
-        for model_name in candidate_models:
-            try:
-                raw = await self._call_groq(text, links, model_name=model_name)
-                data = _extract_json(raw)
-                merged = _merge_missing_fields(data or {}, det_parsed)
-                normalized, blank_fields = normalize_parsed_profile(merged)
+        max_trials = max(1, int(getattr(self.settings, "groq_max_retries", 4)))
+        base_delay = max(0.0, float(getattr(self.settings, "groq_retry_base_delay_seconds", 1.5)))
+        max_delay = max(base_delay, float(getattr(self.settings, "groq_retry_max_delay_seconds", 24.0)))
 
-                # Validate against the UserProfile shape (best-effort; never blocks).
+        for model_idx, model_name in enumerate(candidate_models):
+            trials = max_trials if model_idx == 0 else 2
+            for attempt in range(1, trials + 1):
                 try:
-                    UserProfile(user_id="", **normalized)
-                except Exception:
-                    pass
+                    raw = await self._call_groq(text, links, model_name=model_name)
+                    data = _extract_json(raw)
+                    merged = _merge_missing_fields(data or {}, det_parsed)
+                    normalized, blank_fields = normalize_parsed_profile(merged)
 
-                return GroqPdfParseResult(normalized, blank_fields, source=f"groq:{model_name}")
-            except Exception as exc:
-                logger.warning("Groq PDF parser failed with model %s: %s", model_name, exc)
-                msg = str(exc).lower()
-                if any(tok in msg for tok in ("401", "invalid api key", "api_key_invalid", "authentication")):
+                    # Validate against the UserProfile shape (best-effort; never blocks).
+                    try:
+                        UserProfile(user_id="", **normalized)
+                    except Exception:
+                        pass
+
+                    return GroqPdfParseResult(normalized, blank_fields, source=f"groq:{model_name}")
+                except Exception as exc:
+                    logger.warning(
+                        "Groq PDF parser failed with model %s (attempt %d/%d): %s",
+                        model_name,
+                        attempt,
+                        trials,
+                        exc,
+                    )
+                    msg = str(exc).lower()
+                    if any(tok in msg for tok in ("401", "invalid api key", "api_key_invalid", "authentication")):
+                        return self._deterministic(text, links, source="deterministic-fallback")
+                    if is_transient_groq_error(exc) and attempt < trials and base_delay > 0:
+                        delay = compute_exponential_backoff(attempt, base_delay, max_delay, exc)
+                        await asyncio.sleep(delay)
+                        continue
                     break
 
         return self._deterministic(text, links, source="deterministic-fallback")

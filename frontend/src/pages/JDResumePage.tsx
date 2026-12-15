@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Search, Building2, Sparkles, ArrowRight,
@@ -94,9 +94,21 @@ export default function JDResumePage() {
   const [done, setDone]               = useState(false)
   const [steps, setSteps]             = useState<PipelineStep[]>([])
   const [percent, setPercent]         = useState(0)
+  const [elapsedSecs, setElapsedSecs] = useState(0)
   const [finalData, setFinalData]     = useState<Record<string, unknown> | null>(null)
   const [showJd, setShowJd]           = useState(false)
   const [downloading, setDownloading] = useState(false)
+
+  useEffect(() => {
+    if (!running) {
+      setElapsedSecs(0)
+      return
+    }
+    const timer = window.setInterval(() => {
+      setElapsedSecs((prev) => prev + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [running])
 
   // HITL review state
   const [preparing, setPreparing]               = useState(false)
@@ -203,7 +215,10 @@ export default function JDResumePage() {
             ? { ...received, agent: 'pipeline', status: 'failed' as const }
             : received
           setSteps((prev) => mergePipelineStep(prev, s))
-          if (typeof s.percent === 'number') setPercent(s.percent)
+          if (typeof s.percent === 'number') {
+            const nextPct = s.percent
+            setPercent((prev) => (received.type === 'error' ? nextPct : Math.max(prev, nextPct)))
+          }
         },
         ctrl.signal,
         form.templateKey,
@@ -270,7 +285,10 @@ export default function JDResumePage() {
             ? { ...received, agent: 'pipeline', status: 'failed' as const }
             : received
           setSteps((prev) => mergePipelineStep(prev, s))
-          if (typeof s.percent === 'number') setPercent(s.percent)
+          if (typeof s.percent === 'number') {
+            const nextPct = s.percent
+            setPercent((prev) => (received.type === 'error' ? nextPct : Math.max(prev, nextPct)))
+          }
         },
         ctrl.signal,
       )
@@ -600,6 +618,18 @@ export default function JDResumePage() {
               {preparing ? 'Fetching Company & GitHub Projects…' : 'Review Company & Projects'}
               {!preparing && <ArrowRight className="w-4 h-4" />}
             </button>
+
+            {preparing && (
+              <div className="space-y-1.5" aria-live="polite">
+                <div className="flex items-center justify-between text-[11px] font-mono text-[var(--gf-muted)]">
+                  <span>Analyzing job description &amp; syncing projects…</span>
+                  <span>In progress</span>
+                </div>
+                <div className="w-full h-1.5 rounded-full overflow-hidden bg-[var(--gf-surface-soft)] border border-[var(--gf-line)]">
+                  <div className="h-full w-1/2 bg-[var(--gf-accent)] rounded-full animate-pulse" />
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3 pt-1">
               <p className="text-[11px] text-zinc-600">
@@ -1046,19 +1076,46 @@ export default function JDResumePage() {
         )}
 
         {/* Pipeline Running */}
-        {running && (
+        {running && (() => {
+          const clampedPercent = Math.max(0, Math.min(100, percent))
+          const activeStep = [...steps].reverse().find((st) => st.status === 'running') || steps[steps.length - 1]
+          const isRetryingBusy = Boolean(activeStep?.data?.retrying)
+          const retryDelay = activeStep?.data?.delay_seconds
+          const retryAttempt = activeStep?.data?.attempt
+          const retryMax = activeStep?.data?.max_attempts
+          return (
           <div
             data-testid="pipeline-loading-card"
             className="card bg-[var(--gf-surface)] border-[var(--gf-line)] text-[var(--gf-ink)] p-6 animate-slide-up"
           >
             {/* Progress bar */}
             <div className={steps.length > 0 ? 'mb-5' : ''}>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm font-semibold text-[var(--gf-brand)]">
-                  Building your resume…
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-mono text-[var(--gf-muted)]">{percent}%</span>
+              <div className="flex items-start justify-between gap-3 mb-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Loader2 className="w-4 h-4 animate-spin text-[var(--gf-accent)] flex-shrink-0" />
+                    <span className="text-sm font-semibold text-[var(--gf-brand)]">
+                      Building your resume…
+                    </span>
+                    {isRetryingBusy && (
+                      <span
+                        data-testid="pipeline-retry-badge"
+                        className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-amber-500/40 bg-amber-500/15 text-amber-300"
+                      >
+                        Model busy · Backoff {String(retryDelay ?? '')}s ({String(retryAttempt ?? 1)}/{String(retryMax ?? 4)})
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[var(--gf-muted)] mt-1 truncate">
+                    {activeStep
+                      ? `Stage: ${AGENT_META[activeStep.agent]?.label || activeStep.agent}`
+                      : 'Connecting to AI pipeline & preparing template…'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <span className="text-xs font-mono text-[var(--gf-muted)]">
+                    {clampedPercent}%{elapsedSecs > 0 ? ` · ${elapsedSecs}s` : ''}
+                  </span>
                   <button
                     onClick={handleCancel}
                     className="btn-ghost text-xs py-1 px-2 text-red-400 hover:text-red-300"
@@ -1069,16 +1126,24 @@ export default function JDResumePage() {
               </div>
               <div
                 role="progressbar"
-                aria-valuenow={Math.max(0, Math.min(100, percent))}
+                aria-valuenow={clampedPercent}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                className="w-full h-2 rounded-full overflow-hidden bg-[var(--gf-surface-soft)] border border-[var(--gf-line)]"
+                className="relative w-full h-2.5 rounded-full overflow-hidden bg-[var(--gf-surface-soft)] border border-[var(--gf-line)]"
               >
                 <div
                   data-testid="pipeline-progress-fill"
-                  className="h-full bg-[var(--gf-accent)] rounded-full transition-all duration-500"
-                  style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    isRetryingBusy ? 'bg-amber-400' : 'bg-[var(--gf-accent)]'
+                  }`}
+                  style={{ width: `${clampedPercent}%` }}
                 />
+                {clampedPercent === 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-[var(--gf-accent)]/40 animate-pulse"
+                  />
+                )}
               </div>
             </div>
 
@@ -1112,7 +1177,8 @@ export default function JDResumePage() {
               </div>
             )}
           </div>
-        )}
+          )
+        })()}
 
         {/* Done State */}
         {done && finalData && finalData.type !== 'error' && (

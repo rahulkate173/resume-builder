@@ -339,6 +339,26 @@ describe('JDResumePage Human-in-the-Loop verification', () => {
       expect(screen.getByText(/Web search skipped/i)).toBeTruthy()
     })
 
+    // Emitting a model-busy exponential backoff step shows retry badge & keeps bar monotonic
+    emitStep?.({
+      agent: 'generate',
+      message: '⏳ Gemini (gemini-3.5-flash) busy — exponential backoff 3.0s (retry 2/4)…',
+      percent: 52,
+      status: 'running',
+      data: {
+        retrying: true,
+        provider: 'gemini',
+        attempt: 2,
+        max_attempts: 4,
+        delay_seconds: 3,
+      },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pipeline-progress-fill').style.width).toBe('52%')
+      expect(screen.getByTestId('pipeline-retry-badge').textContent).toContain('Backoff 3s (2/4)')
+    })
+
     resolveStream({
       type: 'done',
       resume_id: 'res-theme-1',
