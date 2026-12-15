@@ -7,9 +7,19 @@ const configuredApiBaseUrl = (
 
 // The backend mounts every API route under /api/v1. Add that prefix when the
 // deployment environment variable contains only the Render service origin.
-const API_BASE_URL = /\/api\/v1$/i.test(configuredApiBaseUrl)
+export const API_BASE_URL = /\/api\/v1$/i.test(configuredApiBaseUrl)
   ? configuredApiBaseUrl
   : `${configuredApiBaseUrl}/api/v1`
+
+const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1$/i, '')
+
+export function resolveBackendUrl(path: string): string {
+  const trimmed = path.trim()
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (trimmed.startsWith('/api/')) return `${API_ORIGIN}${trimmed}`
+  if (trimmed.startsWith('/')) return `${API_BASE_URL}${trimmed}`
+  return `${API_BASE_URL}/${trimmed}`
+}
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -892,10 +902,13 @@ export const templatesApi = {
 
   get: (key: string) => api.get<TemplateDetailResponse>(`/templates/${encodeURIComponent(key)}`),
 
+  getFallbackThumbnailUrl: (key: string) =>
+    `${API_BASE_URL}/templates/${encodeURIComponent(key)}/thumbnail`,
+
   getPreviewImageUrl: (template: Pick<TemplateCatalogItem, 'key' | 'overleaf_id' | 'preview_image' | 'thumbnail_url'>) => {
-    const candidate = template.thumbnail_url || template.preview_image
-    if (candidate && /^https?:\/\//i.test(candidate)) return candidate
-    return `${API_BASE_URL}/templates/${encodeURIComponent(template.key)}/preview-image`
+    const candidate = (template.thumbnail_url || template.preview_image || '').trim()
+    if (candidate) return resolveBackendUrl(candidate)
+    return `${API_BASE_URL}/templates/${encodeURIComponent(template.key)}/thumbnail`
   },
 
   getPreviewPdfUrl: (key: string) =>

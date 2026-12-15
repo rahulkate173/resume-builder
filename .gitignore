@@ -56,3 +56,7 @@ coverage.xml
 
 # Generated agent output (not needed in git)
 backend/app/agents/__pycache__/
+
+# Generated WebP template previews for external CDN upload
+previews-dist/
+.cache/webp-previews/

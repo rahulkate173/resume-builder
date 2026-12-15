@@ -6,13 +6,15 @@ Async MongoDB connection via Motor with lifespan management.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
+import logging
+from typing import Any, AsyncGenerator
 
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 from fastapi import FastAPI
 
 from app.core.config import get_settings
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 _client: AsyncIOMotorClient | None = None
@@ -34,11 +36,24 @@ def get_db() -> AsyncIOMotorDatabase:
 async def startup() -> None:
     """Open connection pool."""
     global _client, _db
+    client_kwargs: dict[str, Any] = {
+        "maxPoolSize": settings.mongodb_max_pool_size,
+        "minPoolSize": settings.mongodb_min_pool_size,
+        "serverSelectionTimeoutMS": 15000,
+        "connectTimeoutMS": 10000,
+    }
+    uri_lower = (settings.mongodb_uri or "").lower()
+    if uri_lower.startswith("mongodb+srv://") or "tls=true" in uri_lower or "ssl=true" in uri_lower:
+        try:
+            import certifi
+
+            client_kwargs["tlsCAFile"] = certifi.where()
+        except ImportError:
+            pass
+
     _client = AsyncIOMotorClient(
         settings.mongodb_uri,
-        maxPoolSize=settings.mongodb_max_pool_size,
-        minPoolSize=settings.mongodb_min_pool_size,
-        serverSelectionTimeoutMS=5000,
+        **client_kwargs,
     )
     _db = _client[settings.mongodb_db_name]
     await _ensure_indexes()

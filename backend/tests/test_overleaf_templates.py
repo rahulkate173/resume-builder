@@ -257,3 +257,119 @@ def test_504_deadline_exceeded_is_transient_not_blocked():
     assert is_blocked is False
     assert error_code == "model_unavailable"
     assert is_transient_gemini_error(err) is True
+
+
+def test_thumbnail_endpoint_supports_builtin_unescaped_overleaf_and_pdf_fallback(tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    import pymupdf
+
+    # Generate valid in-memory PNG/JPEG and PDF fixtures
+    img_buf = BytesIO()
+    Image.new("RGB", (800, 1000), (245, 247, 250)).save(img_buf, format="JPEG")
+    valid_jpeg = img_buf.getvalue()
+
+    pdf_doc = pymupdf.open()
+    pdf_doc.new_page(width=612, height=792).insert_text((50, 80), "Sample Overleaf PDF")
+    valid_pdf = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    sample_index = [
+        {
+            "id": "executive",
+            "key": "executive",
+            "name": "Executive Monochrome",
+            "label": "Executive",
+            "source": "built_in",
+            "page": 0,
+            "thumbnail_url": "/api/v1/templates/executive/thumbnail",
+            "source_url": "builtin://executive",
+        },
+        {
+            "id": "ol-htmlamp",
+            "key": "ol-htmlamp",
+            "name": "Simple Hipster CV",
+            "label": "Simple Hipster CV",
+            "source": "overleaf",
+            "page": 1,
+            "source_url": "https://www.overleaf.com/latex/templates/simple-hipster-cv/cnpkkjdkyhhw",
+            "pdf_url": "https://www.overleaf.com/latex/templates/simple-hipster-cv/cnpkkjdkyhhw.pdf",
+        },
+        {
+            "id": "ol-pdffallback",
+            "key": "ol-pdffallback",
+            "name": "Fallback PDF CV",
+            "label": "Fallback PDF CV",
+            "source": "overleaf",
+            "page": 2,
+            "source_url": "https://www.overleaf.com/latex/templates/fallback/pdffallback",
+            "pdf_url": "https://www.overleaf.com/latex/templates/fallback/pdffallback.pdf",
+        },
+    ]
+    index_file = tmp_path / "templates_index.json"
+    index_file.write_text(json.dumps(sample_index), encoding="utf-8")
+    monkeypatch.setattr(template_loader, "TEMPLATES_INDEX_PATH", index_file)
+
+    client = TestClient(app)
+
+    # 1. Built-in template renders lightweight WebP/JPEG thumbnail
+    builtin_res = client.get("/api/v1/templates/executive/thumbnail")
+    assert builtin_res.status_code == 200
+    assert builtin_res.headers["content-type"] in ("image/webp", "image/jpeg")
+    assert builtin_res.headers.get("cache-control") == "public, max-age=604800"
+    assert len(builtin_res.content) > 500
+
+    # 2. Overleaf HTML-encoded S3 meta image URL (&amp;) is unescaped before fetching
+    requested_urls: list[str] = []
+
+    class _MockThumbClient:
+        def __init__(self, *args, **kwargs):
+            self.headers = kwargs.get("headers", {})
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, *args, **kwargs):
+            requested_urls.append(url)
+            if "simple-hipster-cv/cnpkkjdkyhhw" == url.split("overleaf.com/latex/templates/")[-1]:
+                html_doc = (
+                    '<html><head><meta name="image" '
+                    'content="https://writelatex.s3.amazonaws.com/11463.jpeg?X-Amz-Expires=14400&amp;X-Amz-Signature=ok">'
+                    "</head></html>"
+                )
+                return httpx.Response(200, text=html_doc, request=httpx.Request("GET", url))
+            if "writelatex.s3.amazonaws.com/11463.jpeg" in url:
+                # Signature fails if &amp; was NOT unescaped
+                if "&amp;" in url:
+                    return httpx.Response(403, text="<Error/>", request=httpx.Request("GET", url))
+                return httpx.Response(
+                    200,
+                    content=valid_jpeg,
+                    headers={"content-type": "image/jpeg"},
+                    request=httpx.Request("GET", url),
+                )
+            if "fallback/pdffallback.pdf" in url:
+                return httpx.Response(
+                    200,
+                    content=valid_pdf,
+                    headers={"content-type": "application/pdf"},
+                    request=httpx.Request("GET", url),
+                )
+            return httpx.Response(403, text="Forbidden", request=httpx.Request("GET", url))
+
+    with patch("app.routers.templates.httpx.AsyncClient", _MockThumbClient):
+        ol_res = client.get("/api/v1/templates/ol-htmlamp/thumbnail")
+        assert ol_res.status_code == 200
+        assert ol_res.headers["content-type"] == "image/webp"
+        assert ol_res.headers.get("cache-control") == "public, max-age=604800"
+        assert any("&X-Amz-Signature=ok" in u and "&amp;" not in u for u in requested_urls)
+
+        # 3. Missing/403 upstream thumbnail falls back to in-memory PDF page 1 rasterization
+        pdf_res = client.get("/api/v1/templates/ol-pdffallback/thumbnail")
+        assert pdf_res.status_code == 200
+        assert pdf_res.headers["content-type"] in ("image/webp", "image/jpeg")
+        assert pdf_res.headers.get("cache-control") == "public, max-age=604800"
+        assert len(pdf_res.content) > 500
