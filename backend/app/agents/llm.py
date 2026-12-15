@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from contextvars import ContextVar
 import inspect
 import logging
+import re
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +26,73 @@ from app.services.secrets_service import (
     get_effective_gemini_api_key,
     get_effective_groq_api_key,
     is_transient_gemini_error,
+    is_transient_groq_error,
     record_gemini_usage,
 )
 
 _active_model_override: ContextVar[Optional[str]] = ContextVar(
     "active_gemini_model_override", default=None
 )
+_llm_progress_callback: ContextVar[Optional[Callable[[dict[str, Any]], Any]]] = ContextVar(
+    "llm_progress_callback", default=None
+)
+_RETRY_AFTER_RE = re.compile(
+    r"(?:retry[-_\s]?after|try again in|retry in|retryDelay[\"']?\s*[:=]\s*[\"']?)\s*(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds?)?",
+    re.I,
+)
+
+
+@contextmanager
+def use_llm_progress_callback(callback: Optional[Callable[[dict[str, Any]], Any]]):
+    """Register a per-task callback receiving LLM start, exponential backoff, and fallback events."""
+    token = _llm_progress_callback.set(callback)
+    try:
+        yield
+    finally:
+        _llm_progress_callback.reset(token)
+
+
+async def _emit_llm_progress(event: dict[str, Any]) -> None:
+    cb = _llm_progress_callback.get()
+    if cb is None:
+        return
+    try:
+        res = cb(event)
+        if inspect.isawaitable(res):
+            await res
+    except Exception:
+        pass
+
+
+def _extract_retry_after_seconds(exc: Optional[Exception]) -> float:
+    if exc is None:
+        return 0.0
+    match = _RETRY_AFTER_RE.search(str(exc))
+    if not match:
+        return 0.0
+    try:
+        value = float(match.group(1))
+    except (TypeError, ValueError):
+        return 0.0
+    unit = (match.group(2) or "s").lower()
+    if unit == "ms":
+        value /= 1000.0
+    return max(0.0, value)
+
+
+def compute_exponential_backoff(
+    attempt: int,
+    base_delay: float,
+    max_delay: float = 24.0,
+    exc: Optional[Exception] = None,
+) -> float:
+    """Compute Antigravity-style truncated exponential backoff (base * 2^(attempt-1))."""
+    if base_delay <= 0:
+        return 0.0
+    exp_delay = base_delay * (2 ** max(0, attempt - 1))
+    hinted = _extract_retry_after_seconds(exc)
+    cap = max(base_delay, max_delay)
+    return min(cap, round(max(exp_delay, hinted), 2))
 
 
 def get_active_gemini_model() -> str:
@@ -127,8 +190,9 @@ async def invoke_chat(
     settings = get_settings()
     configure_langsmith_env(settings)
     models = _candidate_models()
-    max_primary_trials = max(1, int(getattr(settings, "gemini_max_retries", 2)))
+    max_primary_trials = max(1, int(getattr(settings, "gemini_max_retries", 4)))
     base_delay = max(0.0, float(getattr(settings, "gemini_retry_base_delay_seconds", 1.5)))
+    max_delay = max(base_delay, float(getattr(settings, "gemini_retry_max_delay_seconds", 24.0)))
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
@@ -140,12 +204,22 @@ async def invoke_chat(
     last_model = models[0]
 
     for model_idx, candidate_model in enumerate(models):
-        trials = max_primary_trials if model_idx == 0 else 1
+        trials = max_primary_trials if model_idx == 0 else 2
         token = _active_model_override.set(candidate_model)
         try:
             for attempt in range(1, trials + 1):
                 last_model = candidate_model
                 try:
+                    await _emit_llm_progress(
+                        {
+                            "provider": "gemini",
+                            "phase": "fallback" if model_idx > 0 and attempt == 1 else "calling",
+                            "agent": effective_agent,
+                            "model": candidate_model,
+                            "attempt": attempt,
+                            "max_attempts": trials,
+                        }
+                    )
                     run_config = {
                         "run_name": f"gemini:{effective_agent}",
                         "tags": ["gemini", effective_agent],
@@ -241,8 +315,37 @@ async def invoke_chat(
                         raise
 
                     has_more_attempts = (attempt < trials) or (model_idx < len(models) - 1)
-                    if has_more_attempts and base_delay > 0:
-                        await asyncio.sleep(base_delay * attempt)
+                    if has_more_attempts:
+                        delay = compute_exponential_backoff(attempt, base_delay, max_delay, exc)
+                        next_model = (
+                            candidate_model
+                            if attempt < trials
+                            else models[model_idx + 1]
+                        )
+                        logger.info(
+                            "[GEN-TRACE] gemini busy backoff agent=%s model=%s attempt=%d/%d delay=%.2fs next_model=%s",
+                            effective_agent,
+                            candidate_model,
+                            attempt,
+                            trials,
+                            delay,
+                            next_model,
+                        )
+                        await _emit_llm_progress(
+                            {
+                                "provider": "gemini",
+                                "phase": "retrying",
+                                "agent": effective_agent,
+                                "model": candidate_model,
+                                "next_model": next_model,
+                                "attempt": attempt,
+                                "max_attempts": trials,
+                                "delay_seconds": delay,
+                                "reason": reason,
+                            }
+                        )
+                        if delay > 0:
+                            await asyncio.sleep(delay)
         finally:
             _active_model_override.reset(token)
 
@@ -273,6 +376,21 @@ def get_active_groq_model() -> str:
     if override:
         return override
     return get_settings().groq_agent_model
+
+
+def _candidate_groq_models(preferred_model: Optional[str] = None) -> list[str]:
+    settings = get_settings()
+    candidates = [
+        preferred_model,
+        settings.groq_agent_model,
+        *getattr(settings, "groq_fallback_models", []),
+    ]
+    ordered: list[str] = []
+    for name in candidates:
+        cleaned = (name or "").strip()
+        if cleaned and cleaned not in ordered:
+            ordered.append(cleaned)
+    return ordered or ["qwen/qwen3.8-27b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
 
 
 def build_groq_chat_model(
@@ -321,20 +439,10 @@ async def invoke_groq_chat(
     agent_name: Optional[str] = None,
 ) -> str:
     """
-    Invoke Groq through LangChain with transient-error retries before falling back.
-
-    Uses the active Groq execution context (user secret > server env). The model
-    is the one selected in the Secrets page (groq_agent_model by default).
+    Invoke Groq through LangChain with exponential backoff retries on busy/overloaded/429
+    responses and fallback to alternate Groq models before failing.
     """
     from langchain_core.messages import HumanMessage, SystemMessage
-    from app.services.secrets_service import (
-        GroqKeyBlockedError,
-        classify_gemini_error,
-        extract_token_usage,
-        get_active_groq_context,
-        is_transient_gemini_error,
-        record_gemini_usage,
-    )
 
     ctx = get_active_groq_context()
     if ctx is not None and ctx.source == "user_secret" and ctx.is_blocked:
@@ -345,6 +453,11 @@ async def invoke_groq_chat(
 
     settings = get_settings()
     configure_langsmith_env(settings)
+    preferred_model = ctx.model if ctx and ctx.model else None
+    models = _candidate_groq_models(preferred_model)
+    max_primary_trials = max(1, int(getattr(settings, "groq_max_retries", 4)))
+    base_delay = max(0.0, float(getattr(settings, "groq_retry_base_delay_seconds", 1.5)))
+    max_delay = max(base_delay, float(getattr(settings, "groq_retry_max_delay_seconds", 24.0)))
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=user_prompt),
@@ -353,84 +466,161 @@ async def invoke_groq_chat(
 
     started = time.monotonic()
     last_exc: Optional[Exception] = None
+    last_model = models[0]
 
-    try:
-        for attempt in range(1, 3):
-            try:
-                active_model = (ctx.model if ctx and ctx.model else None) or get_active_groq_model()
-                run_config = {
-                    "run_name": f"groq:{effective_agent}",
-                    "tags": ["groq", effective_agent],
-                    "metadata": {
-                        "agent": effective_agent,
-                        "model": active_model,
-                        "attempt": attempt,
-                    },
-                }
-                groq_model = build_groq_chat_model(
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    model=ctx.model if ctx else None,
-                )
-                response = await _ainvoke_model(groq_model, messages, run_config)
-
-                latency_ms = int((time.monotonic() - started) * 1000)
-                if isinstance(response.content, str):
-                    text = response.content
-                else:
-                    text = "".join(
-                        part.get("text", "")
-                        for part in response.content
-                        if isinstance(part, dict)
+    for model_idx, candidate_model in enumerate(models):
+        trials = max_primary_trials if model_idx == 0 else 2
+        token = _active_groq_model_override.set(candidate_model)
+        try:
+            for attempt in range(1, trials + 1):
+                last_model = candidate_model
+                try:
+                    await _emit_llm_progress(
+                        {
+                            "provider": "groq",
+                            "phase": "fallback" if model_idx > 0 and attempt == 1 else "calling",
+                            "agent": effective_agent,
+                            "model": candidate_model,
+                            "attempt": attempt,
+                            "max_attempts": trials,
+                        }
+                    )
+                    run_config = {
+                        "run_name": f"groq:{effective_agent}",
+                        "tags": ["groq", effective_agent],
+                        "metadata": {
+                            "agent": effective_agent,
+                            "model": candidate_model,
+                            "attempt": attempt,
+                        },
+                    }
+                    groq_model = build_groq_chat_model(
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        model=candidate_model,
+                    )
+                    # Let invoke_groq_chat's async exponential backoff loop manage retries
+                    # so SSE progress/retry notifications fire cleanly between attempts.
+                    if hasattr(groq_model, "max_retries"):
+                        try:
+                            groq_model.max_retries = 0
+                        except Exception:
+                            pass
+                    t_call = time.monotonic()
+                    logger.info(
+                        "[GEN-TRACE] groq invoke start agent=%s model=%s attempt=%d/%d prompt_chars=%d",
+                        effective_agent,
+                        candidate_model,
+                        attempt,
+                        trials,
+                        len(system_prompt) + len(user_prompt),
+                    )
+                    response = await asyncio.wait_for(
+                        _ainvoke_model(groq_model, messages, run_config),
+                        timeout=float(getattr(settings, "groq_timeout_seconds", 30.0)) + 5.0,
+                    )
+                    logger.info(
+                        "[GEN-TRACE] groq invoke ok agent=%s model=%s dt=%.2fs",
+                        effective_agent,
+                        candidate_model,
+                        time.monotonic() - t_call,
                     )
 
-                prompt_tokens, completion_tokens, total_tokens, estimated = (
-                    extract_token_usage(response, f"{system_prompt}\n{user_prompt}", text)
-                )
-                await record_gemini_usage(
-                    status="success",
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    total_tokens=total_tokens,
-                    latency_ms=latency_ms,
-                    agent=agent_name,
-                    model_name=get_active_groq_model(),
-                    estimated=estimated,
-                )
-                return text
-            except Exception as exc:
-                last_exc = exc
-                is_blocked, error_code, reason = classify_gemini_error(exc)
-                if is_blocked:
                     latency_ms = int((time.monotonic() - started) * 1000)
+                    if isinstance(response.content, str):
+                        text = response.content
+                    else:
+                        text = "".join(
+                            part.get("text", "")
+                            for part in response.content
+                            if isinstance(part, dict)
+                        )
+
+                    prompt_tokens, completion_tokens, total_tokens, estimated = (
+                        extract_token_usage(response, f"{system_prompt}\n{user_prompt}", text)
+                    )
                     await record_gemini_usage(
-                        status="blocked",
+                        status="success",
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        total_tokens=total_tokens,
                         latency_ms=latency_ms,
                         agent=agent_name,
-                        model_name=get_active_groq_model(),
-                        block_reason=reason,
-                        error_code=error_code,
+                        model_name=candidate_model,
+                        estimated=estimated,
                     )
-                    raise GroqKeyBlockedError(reason) from exc
+                    return text
+                except Exception as exc:
+                    last_exc = exc
+                    logger.warning(
+                        "[GEN-TRACE] groq invoke err agent=%s model=%s attempt=%d dt=%.2fs err=%s",
+                        effective_agent,
+                        candidate_model,
+                        attempt,
+                        time.monotonic() - started,
+                        str(exc)[:180],
+                    )
+                    transient = is_transient_groq_error(exc)
+                    is_blocked, error_code, reason = classify_gemini_error(exc)
 
-                if not is_transient_gemini_error(exc):
-                    latency_ms = int((time.monotonic() - started) * 1000)
-                    await record_gemini_usage(
-                        status="error",
-                        latency_ms=latency_ms,
-                        agent=agent_name,
-                        model_name=get_active_groq_model(),
-                        block_reason=reason,
-                        error_code=error_code,
-                    )
-                    raise
+                    if is_blocked and not transient:
+                        latency_ms = int((time.monotonic() - started) * 1000)
+                        await record_gemini_usage(
+                            status="blocked",
+                            latency_ms=latency_ms,
+                            agent=agent_name,
+                            model_name=candidate_model,
+                            block_reason=reason,
+                            error_code=error_code,
+                        )
+                        raise GroqKeyBlockedError(reason) from exc
 
-                if attempt < 2 and settings.groq_retry_base_delay_seconds > 0:
-                    await asyncio.sleep(
-                        settings.groq_retry_base_delay_seconds * attempt
-                    )
-    finally:
-        pass
+                    if not transient:
+                        latency_ms = int((time.monotonic() - started) * 1000)
+                        await record_gemini_usage(
+                            status="error",
+                            latency_ms=latency_ms,
+                            agent=agent_name,
+                            model_name=candidate_model,
+                            block_reason=reason,
+                            error_code=error_code,
+                        )
+                        raise
+
+                    has_more_attempts = (attempt < trials) or (model_idx < len(models) - 1)
+                    if has_more_attempts:
+                        delay = compute_exponential_backoff(attempt, base_delay, max_delay, exc)
+                        next_model = (
+                            candidate_model
+                            if attempt < trials
+                            else models[model_idx + 1]
+                        )
+                        logger.info(
+                            "[GEN-TRACE] groq busy backoff agent=%s model=%s attempt=%d/%d delay=%.2fs next_model=%s",
+                            effective_agent,
+                            candidate_model,
+                            attempt,
+                            trials,
+                            delay,
+                            next_model,
+                        )
+                        await _emit_llm_progress(
+                            {
+                                "provider": "groq",
+                                "phase": "retrying",
+                                "agent": effective_agent,
+                                "model": candidate_model,
+                                "next_model": next_model,
+                                "attempt": attempt,
+                                "max_attempts": trials,
+                                "delay_seconds": delay,
+                                "reason": reason,
+                            }
+                        )
+                        if delay > 0:
+                            await asyncio.sleep(delay)
+        finally:
+            _active_groq_model_override.reset(token)
 
     latency_ms = int((time.monotonic() - started) * 1000)
     assert last_exc is not None
@@ -439,7 +629,7 @@ async def invoke_groq_chat(
         status="error",
         latency_ms=latency_ms,
         agent=agent_name,
-        model_name=get_active_groq_model(),
+        model_name=last_model,
         block_reason=reason,
         error_code=error_code,
     )
