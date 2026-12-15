@@ -5,11 +5,17 @@ JD-Based Resume Generation endpoint with SSE streaming.
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import AsyncExitStack
 import ipaddress
 import json
+import logging
 import re
-from typing import Any, Optional
+import time
+from typing import Any, AsyncGenerator, Awaitable, Callable, Optional
 from urllib.parse import urlparse
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -18,6 +24,11 @@ from pydantic import BaseModel, Field, field_validator
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.services.template_loader import (
+    TemplateDownloadError,
+    find_template_meta,
+    use_template,
+)
 from app.agents.jd_resume_pipeline import (
     _web_search_agent,
     get_jd_pipeline_state,
@@ -202,6 +213,56 @@ async def research_company_for_jd(
 
 # ── POST /jd-resume/generate  (SSE streaming) ─────────────────────────────────
 
+async def _sse_with_keepalive(
+    source_gen: AsyncGenerator[dict[str, Any], None],
+    *,
+    trace_label: str,
+    keepalive_seconds: float = 15.0,
+    on_close: Optional[Callable[[], Awaitable[Any]]] = None,
+) -> AsyncGenerator[str, None]:
+    """Stream SSE JSON events while emitting periodic keepalive comments to prevent proxy timeouts."""
+    t0 = time.monotonic()
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+    async def _pump() -> None:
+        try:
+            async for item in source_gen:
+                await queue.put(("data", item))
+            await queue.put(("end", None))
+        except Exception as exc:
+            await queue.put(("error", exc))
+
+    pump_task = asyncio.create_task(_pump())
+    yield ": stream-open\n\n"
+    try:
+        while True:
+            try:
+                kind, payload = await asyncio.wait_for(queue.get(), timeout=keepalive_seconds)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+                continue
+
+            if kind == "data":
+                yield f"data: {json.dumps(payload)}\n\n"
+            elif kind == "error":
+                logger.warning("[GEN-TRACE] %s error dt=%.2fs err=%s", trace_label, time.monotonic() - t0, payload)
+                err = {"type": "error", "message": str(payload), "percent": 0}
+                yield f"data: {json.dumps(err)}\n\n"
+                break
+            else:
+                logger.info("[GEN-TRACE] %s finished dt=%.2fs", trace_label, time.monotonic() - t0)
+                break
+    finally:
+        if not pump_task.done():
+            pump_task.cancel()
+            try:
+                await pump_task
+            except asyncio.CancelledError:
+                pass
+        if on_close is not None:
+            await on_close()
+
+
 @router.post("/generate")
 async def generate_jd_resume(
     body: JDResumeRequest,
@@ -219,40 +280,67 @@ async def generate_jd_resume(
     db      = get_db()
     user_id = current_user["sub"]
 
+    logger.info(
+        "[GEN-TRACE] POST /jd-resume/generate template_id=%s role=%r company=%r jd_chars=%d",
+        body.template_key,
+        body.job_role,
+        body.company,
+        len(body.job_description or ""),
+    )
+
+    cleaned_tpl = (body.template_key or "").strip().lower()
+    is_auto_tpl = cleaned_tpl in ("", "auto", "agent_select", "agent")
+    if not is_auto_tpl and find_template_meta(cleaned_tpl) is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Template '{body.template_key}' not found in templates_index.json.",
+        )
+
+    exit_stack = AsyncExitStack()
+    staged_temp_dir = None
+    if not is_auto_tpl:
+        try:
+            staged_temp_dir = await exit_stack.enter_async_context(use_template(cleaned_tpl))
+        except TemplateDownloadError as exc:
+            await exit_stack.aclose()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except Exception as exc:
+            await exit_stack.aclose()
+            raise HTTPException(status_code=502, detail=f"Template load failed: {exc}") from exc
+
     # Load user profile
     profile = await db.profiles.find_one({"user_id": user_id}) or {}
     profile.pop("_id", None)
 
-    async def event_stream():
-        try:
-            async for step in run_jd_pipeline_stream(
-                job_role=body.job_role,
-                company=body.company,
-                job_description=body.job_description,
-                profile=profile,
-                user_id=user_id,
-                template_key=body.template_key,
-                company_url=body.company_url,
-                verified_company_info=body.verified_company_info,
-                selected_profile_projects=body.selected_profile_projects,
-                selected_github_repos=body.selected_github_repos,
-                selected_experience=body.selected_experience,
-                selected_skills=body.selected_skills,
-                selected_languages=body.selected_languages,
-                max_projects=body.max_projects,
-                human_feedback=body.human_feedback,
-                user_prompt=body.user_prompt,
-                enable_hitl_interrupts=body.enable_hitl,
-                hitl_approved=body.hitl_approved,
-                sync_selected_to_supermemory=body.sync_selected_to_supermemory,
-            ):
-                yield f"data: {json.dumps(step)}\n\n"
-        except Exception as e:
-            err = {"type": "error", "message": str(e), "percent": 0}
-            yield f"data: {json.dumps(err)}\n\n"
+    gen = run_jd_pipeline_stream(
+        job_role=body.job_role,
+        company=body.company,
+        job_description=body.job_description,
+        profile=profile,
+        user_id=user_id,
+        template_key=body.template_key,
+        company_url=body.company_url,
+        verified_company_info=body.verified_company_info,
+        selected_profile_projects=body.selected_profile_projects,
+        selected_github_repos=body.selected_github_repos,
+        selected_experience=body.selected_experience,
+        selected_skills=body.selected_skills,
+        selected_languages=body.selected_languages,
+        max_projects=body.max_projects,
+        human_feedback=body.human_feedback,
+        user_prompt=body.user_prompt,
+        enable_hitl_interrupts=body.enable_hitl,
+        hitl_approved=body.hitl_approved,
+        sync_selected_to_supermemory=body.sync_selected_to_supermemory,
+        template_dir=staged_temp_dir,
+    )
 
     return StreamingResponse(
-        event_stream(),
+        _sse_with_keepalive(
+            gen,
+            trace_label=f"generate:{body.template_key}",
+            on_close=exit_stack.aclose,
+        ),
         media_type="text/event-stream",
         headers={
             "Cache-Control":  "no-cache",
@@ -305,20 +393,20 @@ async def resume_jd_resume_hitl(
     if body.max_projects is not None:
         resume_payload["max_projects"] = body.max_projects
 
-    async def event_stream():
-        try:
-            async for step in resume_jd_pipeline_stream(
-                thread_id=body.thread_id,
-                user_id=user_id,
-                resume_payload=resume_payload,
-            ):
-                yield f"data: {json.dumps(step)}\n\n"
-        except Exception as e:
-            err = {"type": "error", "message": str(e), "percent": 0}
-            yield f"data: {json.dumps(err)}\n\n"
+    logger.info(
+        "[GEN-TRACE] POST /jd-resume/hitl/resume thread_id=%s template_id=%s approved=%s",
+        body.thread_id,
+        body.template_key,
+        body.approved,
+    )
+    gen = resume_jd_pipeline_stream(
+        thread_id=body.thread_id,
+        user_id=user_id,
+        resume_payload=resume_payload,
+    )
 
     return StreamingResponse(
-        event_stream(),
+        _sse_with_keepalive(gen, trace_label=f"hitl_resume:{body.thread_id}"),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -13,9 +13,46 @@ const API_BASE_URL = /\/api\/v1$/i.test(configuredApiBaseUrl)
 
 const api = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 120_000,
+  timeout: 180_000,
   headers: { 'Content-Type': 'application/json' },
 })
+
+const SSE_STREAM_TIMEOUT_MS = 180_000
+
+async function _fetchSseWithTimeout(
+  url: string,
+  init: RequestInit,
+  externalSignal?: AbortSignal,
+): Promise<Response> {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, SSE_STREAM_TIMEOUT_MS)
+
+  const onExternalAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer)
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } catch (err) {
+    if (timedOut) {
+      throw new Error('Resume generation timed out after 180s. Please retry or try a different format.')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
+  }
+}
 
 // Inject Bearer token automatically
 api.interceptors.request.use((config) => {
@@ -621,15 +658,18 @@ export const jdResumeApi = {
         payload.hitl_approved = hitlOptions.hitlApproved
       }
     }
-    const resp = await fetch(`${API_BASE_URL}/jd-resume/generate`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    const resp = await _fetchSseWithTimeout(
+      `${API_BASE_URL}/jd-resume/generate`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
       signal,
-    })
+    )
 
     return await _readSseStream(resp, onStep)
   },
@@ -640,15 +680,18 @@ export const jdResumeApi = {
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> => {
     const token = useAuthStore.getState().token
-    const resp = await fetch(`${API_BASE_URL}/jd-resume/hitl/resume`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    const resp = await _fetchSseWithTimeout(
+      `${API_BASE_URL}/jd-resume/hitl/resume`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(payload),
       },
-      body: JSON.stringify(payload),
       signal,
-    })
+    )
 
     return await _readSseStream(resp, onStep)
   },
@@ -694,6 +737,55 @@ async function _readSseStream(
   }
 
   return finalResult
+}
+
+export interface TemplateCatalogItem {
+  id?: string
+  key: string
+  label: string
+  name: string
+  category?: string
+  tag: string
+  description: string
+  source: 'built_in' | 'overleaf'
+  page: number
+  overleaf_id?: string
+  slug?: string
+  author?: string
+  license?: string
+  last_updated?: string
+  top_pick?: boolean
+  tags?: string[]
+  documentclass?: string
+  overleaf_url?: string
+  source_url?: string
+  pdf_url?: string
+  thumbnail_url?: string
+  preview_image?: string
+  has_latex?: boolean
+}
+
+export interface TemplateDetailResponse extends TemplateCatalogItem {
+  latex_source: string
+}
+
+export const templatesApi = {
+  list: (params?: { q?: string; page?: number; source?: 'built_in' | 'overleaf' }) =>
+    api.get<{ built_in: TemplateCatalogItem[]; overleaf: TemplateCatalogItem[]; total: number }>(
+      '/templates',
+      { params }
+    ),
+
+  get: (key: string) => api.get<TemplateDetailResponse>(`/templates/${encodeURIComponent(key)}`),
+
+  getPreviewImageUrl: (template: Pick<TemplateCatalogItem, 'key' | 'overleaf_id' | 'preview_image' | 'thumbnail_url'>) => {
+    const candidate = template.thumbnail_url || template.preview_image
+    if (candidate && /^https?:\/\//i.test(candidate)) return candidate
+    return `${API_BASE_URL}/templates/${encodeURIComponent(template.key)}/preview-image`
+  },
+
+  getPreviewPdfUrl: (key: string) =>
+    `${API_BASE_URL}/templates/${encodeURIComponent(key)}/preview-pdf`,
 }
 
 export default api

@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.database import ping, shutdown, startup
-from app.routers import auth, profiles, resumes, agents, secrets
+from app.routers import auth, profiles, resumes, agents, secrets, templates
 from app.routers import jd_resume
 from app.routers.github_oauth import auth_github_router, github_oauth_router
 from app.routers.google_oauth import auth_google_router
@@ -105,6 +105,8 @@ app.include_router(profiles.router)
 app.include_router(resumes.router)
 app.include_router(agents.router)
 app.include_router(jd_resume.router)
+app.include_router(templates.router)
+app.include_router(templates.alias_router)
 app.include_router(secrets.router)
 
 

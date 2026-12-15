@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import { resumeApi } from '@/api/client'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useResumeStore } from '@/store/useResumeStore'
+import { getTemplateDisplayLabel } from '@/data/templates'
 
 interface ResumeListItem {
   id: string; title: string; job_role: string; company: string
@@ -210,7 +211,7 @@ export default function Dashboard() {
 
                 <div className="dashboard-resume-meta items-center">
                   <span className="bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 px-2 py-0.5 rounded text-xs font-mono">
-                    {resume.template_key}
+                    {getTemplateDisplayLabel(resume.template_key)}
                   </span>
                   {resume.verified && <span className="dashboard-meta-verified">✓ Verified</span>}
                   {resume.has_pdf && <span>PDF ready</span>}
