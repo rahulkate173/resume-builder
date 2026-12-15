@@ -10,6 +10,7 @@ Ephemeral on-demand LaTeX template loader.
 
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import json
 import logging
 import re
@@ -20,7 +21,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 import httpx
-from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
 
@@ -155,19 +155,67 @@ def _adapt_to_compilable_tex(template_id: str, meta: dict[str, Any], raw_tex: st
     return header_comment + base_tex.lstrip()
 
 
+class _OverleafPageParser(HTMLParser):
+    """Stdlib HTML parser that extracts `#modalViewSource` code text and `<a>` hrefs without bs4."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._modal_depth = 0
+        self._capture_code_depth = 0
+        self._pre_chunks: list[str] = []
+        self._code_chunks: list[str] = []
+        self._in_pre_depth = 0
+        self.hrefs: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        tag_l = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        if tag_l == "a" and attr_map.get("href"):
+            self.hrefs.append(attr_map["href"])
+
+        if self._modal_depth > 0:
+            if tag_l == "div":
+                self._modal_depth += 1
+            elif tag_l == "code":
+                self._capture_code_depth += 1
+            elif tag_l == "pre":
+                self._in_pre_depth += 1
+        elif attr_map.get("id") == "modalViewSource":
+            self._modal_depth = 1
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if self._modal_depth > 0:
+            if tag_l == "code" and self._capture_code_depth > 0:
+                self._capture_code_depth -= 1
+            elif tag_l == "pre" and self._in_pre_depth > 0:
+                self._in_pre_depth -= 1
+            elif tag_l == "div":
+                self._modal_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._capture_code_depth > 0:
+            self._code_chunks.append(data)
+        elif self._in_pre_depth > 0:
+            self._pre_chunks.append(data)
+
+    @property
+    def latex_source(self) -> str:
+        if self._code_chunks:
+            return "".join(self._code_chunks)
+        return "".join(self._pre_chunks)
+
+
 def _extract_overleaf_tex_and_cls_links(html_text: str, raw_url: str) -> tuple[str, list[tuple[str, str]]]:
     """Extract main.tex from Overleaf `#modalViewSource` (or raw .tex) and optional GitHub .cls raw links."""
     stripped = html_text.lstrip()
-    if "\\documentclass" in stripped[:1000] or "\\begin{document}" in stripped[:4000] and "<html" not in stripped[:500].lower():
+    if "\\documentclass" in stripped[:1000] or ("\\begin{document}" in stripped[:4000] and "<html" not in stripped[:500].lower()):
         return html_text, []
 
-    soup = BeautifulSoup(html_text, "html.parser")
-    modal = soup.find(id="modalViewSource")
-    latex_source = ""
-    if modal:
-        code = modal.find("code") or modal.find("pre")
-        if code:
-            latex_source = code.get_text()
+    parser = _OverleafPageParser()
+    parser.feed(html_text)
+    parser.close()
+    latex_source = parser.latex_source
 
     if not latex_source.strip():
         raise TemplateDownloadError(
@@ -179,8 +227,7 @@ def _extract_overleaf_tex_and_cls_links(html_text: str, raw_url: str) -> tuple[s
     cls_name = cls_match.group(1).strip() if cls_match else ""
     cls_links: list[tuple[str, str]] = []
     if cls_name and cls_name.lower() not in _STANDARD_TEXLIVE_CLASSES:
-        for a in soup.find_all("a", href=True):
-            href = str(a["href"])
+        for href in parser.hrefs:
             if "github.com/" in href:
                 m = re.match(r"https?://github\.com/([^/]+/[^/]+)/?$", href.rstrip("/"))
                 if m:
