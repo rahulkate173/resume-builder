@@ -167,53 +167,98 @@ function BuiltInTemplateMockup({
 function TemplateThumbnail({
   template,
   compact = true,
+  onOpenPdfPreview,
 }: {
   template: TemplateCatalogItem
   compact?: boolean
+  onOpenPdfPreview?: () => void
 }) {
+  const [imgLoaded, setImgLoaded] = useState(false)
   const [imgError, setImgError] = useState(false)
   const [fallbackTried, setFallbackTried] = useState(false)
 
+  const primarySrc = templatesApi.getPreviewImageUrl(template)
+  const apiSrc = templatesApi.getFallbackThumbnailUrl(template.key)
+
   useEffect(() => {
+    setImgLoaded(false)
     setImgError(false)
     setFallbackTried(false)
-  }, [template.key])
+  }, [template.key, primarySrc])
 
   if (template.source === 'built_in') {
     return <BuiltInTemplateMockup templateKey={template.key} compact={compact} />
   }
 
-  const primarySrc = templatesApi.getPreviewImageUrl(template)
-  const apiSrc = `/api/v1/templates/${encodeURIComponent(template.key)}/preview-image`
-
   if (imgError) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-[var(--gf-surface-soft)] text-[var(--gf-muted)] p-3 text-center">
-        <FileText className="w-6 h-6 opacity-40" />
-        <span className="text-[11px] font-medium line-clamp-2 text-[var(--gf-text)]">
+      <div
+        className={`w-full h-full flex flex-col items-center justify-center gap-2 bg-[var(--gf-surface-soft)] text-[var(--gf-muted)] text-center ${
+          compact ? 'p-3' : 'min-h-[360px] p-6'
+        }`}
+      >
+        <FileText className={`${compact ? 'w-6 h-6' : 'w-9 h-9'} opacity-40`} />
+        <span className={`${compact ? 'text-[11px]' : 'text-sm'} font-medium line-clamp-2 text-[var(--gf-text)]`}>
           {template.label}
         </span>
         <span className="text-[10px] font-mono opacity-75">
           {template.documentclass ? `\\documentclass{${template.documentclass}}` : 'LaTeX CV'}
         </span>
+        {!compact && onOpenPdfPreview && (
+          <button
+            type="button"
+            onClick={onOpenPdfPreview}
+            className="btn-secondary text-xs py-1.5 px-3 mt-1"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Preview unavailable — View PDF Preview
+          </button>
+        )}
       </div>
     )
   }
 
   return (
-    <img
-      src={fallbackTried ? apiSrc : primarySrc}
-      alt={`${template.label} preview`}
-      loading="lazy"
-      onError={() => {
-        if (!fallbackTried && primarySrc !== apiSrc) {
-          setFallbackTried(true)
-        } else {
-          setImgError(true)
-        }
-      }}
-      className="w-full h-full object-cover object-top bg-white"
-    />
+    <div className="relative w-full h-full bg-white">
+      {!imgLoaded && (
+        <div
+          aria-hidden="true"
+          className={`w-full h-full animate-pulse bg-zinc-100 flex flex-col justify-between ${
+            compact ? 'p-3' : 'min-h-[380px] p-6'
+          }`}
+        >
+          <div className="space-y-2">
+            <div className="h-3.5 w-2/3 rounded bg-zinc-200" />
+            <div className="h-2 w-1/2 rounded bg-zinc-200" />
+          </div>
+          <div className="space-y-2">
+            <div className="h-2.5 w-full rounded bg-zinc-200" />
+            <div className="h-2.5 w-5/6 rounded bg-zinc-200" />
+            <div className="h-2.5 w-4/6 rounded bg-zinc-200" />
+          </div>
+          <div className="space-y-2">
+            <div className="h-2.5 w-full rounded bg-zinc-200" />
+            <div className="h-2.5 w-3/4 rounded bg-zinc-200" />
+          </div>
+        </div>
+      )}
+      <img
+        src={fallbackTried ? apiSrc : primarySrc}
+        alt={`${template.label} preview`}
+        loading="lazy"
+        onLoad={() => setImgLoaded(true)}
+        onError={() => {
+          if (!fallbackTried && primarySrc !== apiSrc) {
+            setFallbackTried(true)
+          } else {
+            setImgError(true)
+          }
+        }}
+        className={`${
+          imgLoaded ? 'relative opacity-100' : 'absolute inset-0 opacity-0'
+        } w-full h-full object-cover object-top bg-white transition-opacity duration-200`}
+      />
+    </div>
   )
 }
 
@@ -734,7 +779,11 @@ export default function ResumeFormatPreviewModal({
                       <BuiltInTemplateMockup templateKey={previewTemplate.key} compact={false} />
                     </div>
                   ) : (
-                    <TemplateThumbnail template={previewTemplate} compact={false} />
+                    <TemplateThumbnail
+                      template={previewTemplate}
+                      compact={false}
+                      onOpenPdfPreview={() => setPreviewTab('pdf')}
+                    />
                   )}
                 </div>
               )}
