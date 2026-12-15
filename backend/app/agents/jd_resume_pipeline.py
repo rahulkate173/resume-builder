@@ -46,7 +46,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from app.agents.fallback import fallback_parse_jd
-from app.agents.llm import invoke_chat
+from app.agents.llm import invoke_chat, use_llm_progress_callback
 from app.agents.verifier_agent import (
     compute_resume_evals,
     verify_resume_with_groq_agent,
@@ -2491,44 +2491,149 @@ async def _stream_graph_execution(
         gemini_active = has_effective_gemini(settings)
         t_stream_start = time.monotonic()
         t_last_node = t_stream_start
-        async for update in _jd_pipeline_graph.astream(
-            graph_input,
-            config=trace_config,
-            stream_mode="updates",
-        ):
-            now_mono = time.monotonic()
-            logger.info(
-                "[GEN-TRACE] graph update nodes=%s dt_node=%.2fs dt_total=%.2fs",
-                list(update.keys()),
-                now_mono - t_last_node,
-                now_mono - t_stream_start,
-            )
-            t_last_node = now_mono
-            if "__interrupt__" in update:
-                interrupt_val = update["__interrupt__"][0]
-                payload = getattr(interrupt_val, "value", interrupt_val)
-                stage_name = payload.get("stage") if isinstance(payload, dict) else ""
-                yield {
-                    "type": "hitl_required",
-                    "thread_id": state.get("thread_id"),
-                    "percent": 86 if stage_name == "verification_failed" else 68,
-                    "message": (
-                        "Low ATS score or verification check failed — review options (different template, different GitHub repo, or new prompt)."
-                        if stage_name == "verification_failed"
-                        else "Sample LaTeX resume generated — review the sample resume, JD match evals, and approve or refine."
-                    ),
-                    "hitl_payload": payload if isinstance(payload, dict) else {"value": payload},
-                }
-                return
+        last_percent = 5
+        tpl_label = str(state.get("template_key") or "executive")
 
-            for node, values in update.items():
-                if not isinstance(values, dict):
+        yield JDPipelineStep(
+            "pipeline",
+            f"🚀 Starting AI resume pipeline for {company or 'target role'} ({tpl_label})…",
+            last_percent,
+            status="running",
+        ).to_dict()
+
+        event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+        def _on_llm_progress(ev: dict[str, Any]) -> None:
+            provider = str(ev.get("provider") or "gemini").lower()
+            provider_label = "Groq" if provider == "groq" else "Gemini"
+            phase = str(ev.get("phase") or "calling")
+            model = str(ev.get("model") or "")
+            raw_agent = str(ev.get("agent") or "")
+            if provider == "groq":
+                ui_agent = "review"
+                step_pct = max(last_percent, 75)
+            elif "summary" in raw_agent:
+                ui_agent = "summary"
+                step_pct = max(last_percent, 22)
+            else:
+                ui_agent = "generate"
+                step_pct = max(last_percent, 52)
+
+            if phase == "retrying":
+                attempt = ev.get("attempt", 1)
+                max_attempts = ev.get("max_attempts", 4)
+                delay = ev.get("delay_seconds", 0)
+                next_model = str(ev.get("next_model") or model)
+                switch_note = f", next: {next_model}" if next_model and next_model != model else ""
+                msg = (
+                    f"⏳ {provider_label} ({model}) busy — exponential backoff {delay}s "
+                    f"(retry {attempt}/{max_attempts}{switch_note})…"
+                )
+                payload_data = {
+                    "retrying": True,
+                    "provider": provider,
+                    "model": model,
+                    "next_model": next_model,
+                    "attempt": attempt,
+                    "max_attempts": max_attempts,
+                    "delay_seconds": delay,
+                }
+            elif phase == "fallback":
+                msg = f"🔄 {provider_label} primary model busy — falling back to {model}…"
+                payload_data = {"provider": provider, "model": model, "fallback": True}
+            else:
+                msg = (
+                    f"🔍 {provider_label} ({model}) verifying ATS & MCP checks…"
+                    if provider == "groq"
+                    else f"🤖 {provider_label} ({model}) drafting tailored output…"
+                )
+                payload_data = {"provider": provider, "model": model}
+
+            event_queue.put_nowait(
+                (
+                    "llm",
+                    JDPipelineStep(
+                        ui_agent,
+                        msg,
+                        step_pct,
+                        payload_data,
+                        status="running",
+                    ).to_dict(),
+                )
+            )
+
+        async def _pump_graph() -> None:
+            try:
+                with use_llm_progress_callback(_on_llm_progress):
+                    async for update in _jd_pipeline_graph.astream(
+                        graph_input,
+                        config=trace_config,
+                        stream_mode="updates",
+                    ):
+                        await event_queue.put(("graph", update))
+                await event_queue.put(("graph_end", None))
+            except Exception as exc:
+                await event_queue.put(("graph_error", exc))
+
+        pump_task = asyncio.create_task(_pump_graph())
+        try:
+            while True:
+                kind, item = await event_queue.get()
+                if kind == "llm":
+                    last_percent = max(last_percent, int(item.get("percent") or last_percent))
+                    yield item
                     continue
-                for step_dict in _emit_node_step(
-                    node, values, state, company=company, gemini_active=gemini_active
-                ):
-                    yield step_dict
-                state.update(values)
+                if kind == "graph_error":
+                    raise item
+                if kind == "graph_end":
+                    break
+
+                update = item
+                now_mono = time.monotonic()
+                logger.info(
+                    "[GEN-TRACE] graph update nodes=%s dt_node=%.2fs dt_total=%.2fs",
+                    list(update.keys()),
+                    now_mono - t_last_node,
+                    now_mono - t_stream_start,
+                )
+                t_last_node = now_mono
+                if "__interrupt__" in update:
+                    interrupt_val = update["__interrupt__"][0]
+                    payload = getattr(interrupt_val, "value", interrupt_val)
+                    stage_name = payload.get("stage") if isinstance(payload, dict) else ""
+                    yield {
+                        "type": "hitl_required",
+                        "thread_id": state.get("thread_id"),
+                        "percent": 86 if stage_name == "verification_failed" else 68,
+                        "message": (
+                            "Low ATS score or verification check failed — review options (different template, different GitHub repo, or new prompt)."
+                            if stage_name == "verification_failed"
+                            else "Sample LaTeX resume generated — review the sample resume, JD match evals, and approve or refine."
+                        ),
+                        "hitl_payload": payload if isinstance(payload, dict) else {"value": payload},
+                    }
+                    return
+
+                for node, values in update.items():
+                    if not isinstance(values, dict):
+                        continue
+                    for step_dict in _emit_node_step(
+                        node, values, state, company=company, gemini_active=gemini_active
+                    ):
+                        step_pct = int(step_dict.get("percent") or last_percent)
+                        if step_pct < last_percent:
+                            step_dict["percent"] = last_percent
+                        else:
+                            last_percent = step_pct
+                        yield step_dict
+                    state.update(values)
+        finally:
+            if not pump_task.done():
+                pump_task.cancel()
+                try:
+                    await pump_task
+                except asyncio.CancelledError:
+                    pass
 
     result = _jd_result_from_state(state, pop_pdf=True)
     yield {

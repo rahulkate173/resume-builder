@@ -80,8 +80,9 @@ class Settings(BaseSettings):
         "gemini-3.0-flash",
         "gemini-3.6-flash",
     ]
-    gemini_max_retries: int = 2
+    gemini_max_retries: int = 4
     gemini_retry_base_delay_seconds: float = 1.5
+    gemini_retry_max_delay_seconds: float = 24.0
 
     @property
     def gemini_model_options(self) -> list[str]:
@@ -141,6 +142,10 @@ class Settings(BaseSettings):
     groq_api_key: Optional[str] = None
     groq_agent_model: str = "qwen/qwen3.8-27b"
     copilot_groq_model: str = "openai/gpt-oss-120b"
+    groq_fallback_models: list[str] = [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+    ]
     copilot_groq_fallback_models: list[str] = [
         "qwen/qwen3.8-27b",
         "llama-3.1-70b-versatile",
@@ -148,6 +153,9 @@ class Settings(BaseSettings):
     ]
     groq_base_url: str = "https://api.groq.com"
     groq_timeout_seconds: float = 30.0
+    groq_max_retries: int = 4
+    groq_retry_base_delay_seconds: float = 1.5
+    groq_retry_max_delay_seconds: float = 24.0
 
     @property
     def groq_model_options(self) -> list[str]:

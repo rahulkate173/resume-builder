@@ -530,3 +530,93 @@ def test_build_chat_model_disables_default_gemini3_thinking_overhead(monkeypatch
     assert captured["thinking_level"] == "minimal"
     assert captured["include_thoughts"] is False
     assert captured["max_output_tokens"] == 160
+
+
+@pytest.mark.asyncio
+async def test_invoke_chat_and_groq_exponential_backoff_and_progress_events(monkeypatch):
+    from langchain_core.messages import AIMessage
+    from langchain_core.runnables import RunnableLambda
+
+    sleeps: list[float] = []
+    progress_events: list[dict] = []
+
+    async def fake_sleep(delay: float):
+        sleeps.append(delay)
+
+    monkeypatch.setattr(llm.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(llm, "record_gemini_usage", AsyncMock())
+    monkeypatch.setattr(
+        llm,
+        "get_settings",
+        lambda: Settings(
+            _env_file=None,
+            debug=True,
+            gemini_api_key="AIzaSyTestKey123456",
+            gemini_model="gemini-3.5-flash",
+            gemini_fallback_models=["gemini-3.5-flash-lite"],
+            gemini_max_retries=4,
+            gemini_retry_base_delay_seconds=1.5,
+            gemini_retry_max_delay_seconds=10.0,
+            groq_api_key="gsk_TestKey123456",
+            groq_agent_model="qwen/qwen3.8-27b",
+            groq_fallback_models=["llama-3.3-70b-versatile"],
+            groq_max_retries=3,
+            groq_retry_base_delay_seconds=1.5,
+            groq_retry_max_delay_seconds=10.0,
+        ),
+    )
+
+    gemini_calls = 0
+
+    def fake_gemini_builder(*, temperature: float = 0.2, max_tokens: int = 1024, api_key=None, model=None):
+        def _invoke(_msgs):
+            nonlocal gemini_calls
+            gemini_calls += 1
+            if gemini_calls <= 3:
+                raise RuntimeError("Server is busy, please try again later")
+            return AIMessage(content="gemini-recovered")
+
+        return RunnableLambda(_invoke)
+
+    monkeypatch.setattr(llm, "build_chat_model", fake_gemini_builder)
+
+    with llm.use_llm_progress_callback(progress_events.append):
+        res_gem = await llm.invoke_chat("sys", "user", agent_name="resume_generate_agent")
+
+    assert res_gem == "gemini-recovered"
+    # Exponential waits on primary model: 1.5s -> 3.0s -> 6.0s
+    assert sleeps == [1.5, 3.0, 6.0]
+    assert any(ev.get("phase") == "retrying" and ev.get("provider") == "gemini" for ev in progress_events)
+
+    # Now verify Groq exponential backoff + fallback model step-down on 429/503 busy
+    sleeps.clear()
+    progress_events.clear()
+    seen_groq_models: list[str] = []
+
+    def fake_groq_builder(*, temperature: float = 0.2, max_tokens: int = 1024, api_key=None, model=None):
+        active = model or llm.get_active_groq_model()
+        seen_groq_models.append(active)
+
+        def _invoke(_msgs):
+            if active == "qwen/qwen3.8-27b":
+                raise RuntimeError("429 Rate limit exceeded, server is busy")
+            return AIMessage(content="groq-fallback-recovered")
+
+        return RunnableLambda(_invoke)
+
+    monkeypatch.setattr(llm, "build_groq_chat_model", fake_groq_builder)
+
+    with llm.use_llm_progress_callback(progress_events.append):
+        res_groq = await llm.invoke_groq_chat("sys", "user", agent_name="verifier_agent")
+
+    assert res_groq == "groq-fallback-recovered"
+    assert seen_groq_models == [
+        "qwen/qwen3.8-27b",
+        "qwen/qwen3.8-27b",
+        "qwen/qwen3.8-27b",
+        "llama-3.3-70b-versatile",
+    ]
+    # Exponential waits on primary model: 1.5s -> 3.0s -> 6.0s before switching to fallback
+    assert sleeps == [1.5, 3.0, 6.0]
+    assert any(ev.get("phase") == "retrying" and ev.get("provider") == "groq" for ev in progress_events)
+    assert any(ev.get("phase") == "fallback" and ev.get("model") == "llama-3.3-70b-versatile" for ev in progress_events)

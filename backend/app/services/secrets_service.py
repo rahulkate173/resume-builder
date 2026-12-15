@@ -536,6 +536,11 @@ def classify_gemini_error(exc: Exception) -> tuple[bool, str, str]:
         "unavailable",
         "high demand",
         "overloaded",
+        "server is busy",
+        "model is busy",
+        "too busy",
+        "busy",
+        "over capacity",
         "timed out",
         "timeout",
     )
@@ -577,7 +582,7 @@ def classify_gemini_error(exc: Exception) -> tuple[bool, str, str]:
 
 
 def is_transient_gemini_error(exc: Exception) -> bool:
-    """Return True for temporary 503/high-demand/timeout/model-availability errors."""
+    """Return True for temporary 503/busy/high-demand/timeout/model-availability errors."""
     haystack = f"{type(exc).__name__} {exc}".lower()
     transient_markers = (
         "503",
@@ -587,7 +592,13 @@ def is_transient_gemini_error(exc: Exception) -> bool:
         "unavailable",
         "high demand",
         "overloaded",
-        "try again later",
+        "server is busy",
+        "model is busy",
+        "too busy",
+        "busy",
+        "over capacity",
+        "capacity",
+        "try again",
         "temporarily",
         "timed out",
         "timeout",
@@ -598,6 +609,20 @@ def is_transient_gemini_error(exc: Exception) -> bool:
         "404",
     )
     return any(marker in haystack for marker in transient_markers)
+
+
+def is_transient_groq_error(exc: Exception) -> bool:
+    """Return True for transient Groq server-busy, timeout, or short-lived TPM/RPM burst errors."""
+    if is_transient_gemini_error(exc):
+        return True
+    haystack = f"{type(exc).__name__} {exc}".lower()
+    # Short-lived Groq rate/burst limits (429 / try again in Xs / rate_limit_exceeded)
+    # should back off exponentially rather than failing on the first attempt, unless
+    # credentials/billing/hard quota are permanently invalid.
+    hard_quota = any(m in haystack for m in ("quota exceeded", "billing", "insufficient_quota", "invalid api key", "401", "403"))
+    if hard_quota:
+        return False
+    return any(m in haystack for m in ("429", "rate_limit", "rate limit", "too many requests", "tokens per minute", "requests per minute"))
 
 
 async def record_gemini_usage(
