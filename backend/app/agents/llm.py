@@ -297,6 +297,8 @@ def build_groq_chat_model(
     extra: dict = {}
     if "qwen" in effective_model.lower():
         extra["reasoning_effort"] = "none"
+    elif "gpt-oss" in effective_model.lower():
+        extra["reasoning_effort"] = "low"
 
     return ChatGroq(
         groq_api_key=effective_key,

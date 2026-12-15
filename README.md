@@ -1,7 +1,7 @@
 <div align="center">
 
 <h1>
-  <img src="assests/logo.svg" alt="buildCV logo" width="28" height="28" align="absmiddle" />
+  <img src="assests/logo.svg" alt="buildCV logo" width="82" height="82" align="absmiddle" />
   buildCV
 </h1>
 

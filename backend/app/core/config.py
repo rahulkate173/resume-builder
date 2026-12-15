@@ -136,16 +136,23 @@ class Settings(BaseSettings):
         cleaned = (value or "").strip().rstrip("/")
         return cleaned or "https://api.supermemory.ai"
 
-    # ── Groq (small PDF parsing agent) ────────────────────────────────────
+    # ── Groq (small PDF parsing agent & Copilot) ──────────────────────────
     # Get a key at: https://console.groq.com
     groq_api_key: Optional[str] = None
     groq_agent_model: str = "qwen/qwen3.8-27b"
+    copilot_groq_model: str = "openai/gpt-oss-120b"
+    copilot_groq_fallback_models: list[str] = [
+        "qwen/qwen3.8-27b",
+        "llama-3.1-70b-versatile",
+        "llama-3.1-8b-instant",
+    ]
     groq_base_url: str = "https://api.groq.com"
     groq_timeout_seconds: float = 30.0
 
     @property
     def groq_model_options(self) -> list[str]:
         default_options = [
+            "openai/gpt-oss-120b",
             "qwen/qwen3.8-27b",
             "meta-llama/llama-prompt-guard-2-86m",
             "llama-3.1-8b-instant",

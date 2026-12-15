@@ -739,6 +739,120 @@ async function _readSseStream(
   return finalResult
 }
 
+// ── AI Resume Copilot Chatbot ─────────────────────────────────────────────────
+export interface CopilotPatchPreview {
+  id: string
+  section:
+    | 'professional_summary'
+    | 'experience'
+    | 'projects'
+    | 'skills'
+    | 'education'
+    | 'achievements'
+    | 'certifications'
+  title: string
+  summary: string
+  before: string
+  after: string
+  patch_data: Record<string, unknown>
+  status: 'pending' | 'applied' | 'dismissed'
+}
+
+export interface CopilotMessageItem {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+  model_used?: string
+  fallback_used?: boolean
+  blocked?: boolean
+  patches?: CopilotPatchPreview[]
+}
+
+export interface CopilotThreadSummary {
+  thread_id: string
+  title: string
+  resume_id?: string | null
+  message_count: number
+  last_message: string
+  created_at: string
+  updated_at: string
+}
+
+export interface CopilotThreadDetail {
+  thread_id: string
+  title: string
+  resume_id?: string | null
+  messages: CopilotMessageItem[]
+  created_at: string
+  updated_at: string
+}
+
+export interface CopilotChatResponse {
+  thread_id: string
+  message_id: string
+  reply: string
+  patches: CopilotPatchPreview[]
+  model_used: string
+  fallback_used: boolean
+  blocked: boolean
+  created_at: string
+}
+
+export const copilotApi = {
+  listThreads: (resumeId?: string | null) =>
+    api.get<CopilotThreadSummary[]>(
+      resumeId ? `/copilot/threads?resume_id=${encodeURIComponent(resumeId)}` : '/copilot/threads'
+    ),
+  createThread: (resumeId?: string | null, title?: string) =>
+    api.post<CopilotThreadSummary>('/copilot/threads', {
+      resume_id: resumeId || undefined,
+      title: title || undefined,
+    }),
+  getThread: (threadId: string) =>
+    api.get<CopilotThreadDetail>(`/copilot/threads/${encodeURIComponent(threadId)}`),
+  deleteThread: (threadId: string) =>
+    api.delete(`/copilot/threads/${encodeURIComponent(threadId)}`),
+  chat: (payload: {
+    message: string
+    thread_id?: string | null
+    resume_id?: string | null
+    job_description?: string
+    resume_snapshot?: Record<string, unknown>
+  }) => api.post<CopilotChatResponse>('/copilot/chat', payload),
+  chatStream: async (
+    payload: {
+      message: string
+      thread_id?: string | null
+      resume_id?: string | null
+      job_description?: string
+      resume_snapshot?: Record<string, unknown>
+    },
+    onEvent: (event: Record<string, unknown>) => void,
+    signal?: AbortSignal,
+  ): Promise<CopilotChatResponse> => {
+    const token = useAuthStore.getState().token
+    const resp = await fetch(`${API_BASE_URL}/copilot/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+      signal,
+    })
+    const result = await _readSseStream(resp, onEvent)
+    if (result.type === 'error') {
+      throw new Error(String(result.message || 'Copilot streaming failed.'))
+    }
+    return result as unknown as CopilotChatResponse
+  },
+  updatePatchStatus: (threadId: string, patchId: string, status: 'applied' | 'dismissed') =>
+    api.patch(`/copilot/threads/${encodeURIComponent(threadId)}/patches/${encodeURIComponent(patchId)}`, {
+      status,
+    }),
+}
+
 export interface TemplateCatalogItem {
   id?: string
   key: string
