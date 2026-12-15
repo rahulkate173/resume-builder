@@ -5,6 +5,7 @@ FastAPI application factory with lifespan, CORS, middleware, and routers.
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -22,6 +23,7 @@ from app.routers.github_oauth import auth_github_router, github_oauth_router
 from app.routers.google_oauth import auth_google_router
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -29,7 +31,13 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manage database connection lifecycle."""
-    await startup()
+    try:
+        await startup()
+    except Exception as exc:
+        logger.warning(
+            "MongoDB unavailable during startup (%s); starting in degraded mode",
+            exc,
+        )
     yield
     await shutdown()
 
