@@ -30,7 +30,9 @@ from collections import OrderedDict
 import json
 import logging
 import os
+from pathlib import Path
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from textwrap import dedent
@@ -71,7 +73,18 @@ from app.services.github_oauth_service import (
     sanitize_repo_context_text,
 )
 from app.services.github_sync_service import sync_selected_repos_to_memory
-from app.services.latex_templates import get_template, get_template_names
+from app.services.latex_templates import (
+    get_compatible_core_template_key,
+    get_template,
+    get_template_info,
+    get_template_names,
+    is_overleaf_template,
+    is_valid_template,
+)
+from app.services.template_loader import (
+    read_loaded_template_tex,
+    use_template,
+)
 from app.services.pdf_service import compile_latex_to_pdf, get_pdf_page_count, validate_latex
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
@@ -588,7 +601,13 @@ Output:
 Rules:
 1. Follow the exact preamble, macros (`\\resumeSubheading`, `\\resumeProjectHeading`,
    `\\resumeItemListStart`, `\\resumeItem`), and section layout of the provided LaTeX template.
-2. Leave ZERO unfilled `{{PLACEHOLDER}}` tokens in the generated LaTeX.
+   If the selected template is an Overleaf CV template (without `{{PLACEHOLDER}}` tokens),
+   preserve its visual layout, typography, colors, header style, and section structure, while
+   replacing ALL sample text with the candidate's verified data and ensuring 100% self-contained
+   `pdflatex` compilability (replace any non-standard custom `.cls` or missing local image files
+   with standard TeX Live packages like `article`, `geometry`, `titlesec`, `xcolor`, `enumitem`,
+   `tabularx`, `multicol`, `paracol`, `hyperref`, `fontawesome5`).
+2. Leave ZERO unfilled `{{PLACEHOLDER}}` tokens and ZERO sample template names/text in the generated LaTeX.
 3. Strict 1-Page Fit: the compiled PDF MUST fit strictly on 1 page (`page_count == 1`).
    - Max 2–3 concise bullets per role or project; max 1–2 lines (~16–22 words) per bullet.
    - Keep Professional Summary to at most 2 concise sentences (<= 40 words) if included.
@@ -704,16 +723,26 @@ async def _resume_generate_agent(
         extra_blocks.append(f"## Previous Verifier Feedback\n{feedback.strip()[:1000]}")
     extra_section = ("\n\n" + "\n\n".join(extra_blocks)) if extra_blocks else ""
 
+    tpl_info = get_template_info(template_key)
+    tpl_label = tpl_info.get("name") or tpl_info.get("label") or template_key
+    overleaf_note = ""
+    if is_overleaf_template(template_key) or "{{NAME}}" not in template_latex:
+        overleaf_note = (
+            f"\nNote: '{tpl_label}' is an Overleaf CV reference template. "
+            "Adapt its visual design, colors, typography, and layout to the candidate's verified profile, "
+            "remove all sample template text/images, and ensure self-contained pdflatex compilability."
+        )
+
     user_msg = dedent(f"""\
 ## Target Role: {job_role} @ {company}
-## Selected LaTeX Style: {template_key}
+## Selected LaTeX Style: {template_key} ({tpl_label}){overleaf_note}
 
 ## Role & Company Summary
 {summary}
 
 ## Selected LaTeX Template Structure ({template_key})
 ```latex
-{template_latex}
+{template_latex[:9000]}
 ```
 
 ## Candidate Profile (JSON)
@@ -724,6 +753,8 @@ async def _resume_generate_agent(
 
 Generate the complete tailored LaTeX resume conforming strictly to the LaTeX template above, with zero unfilled placeholders.
 """)
+    t_gen = time.monotonic()
+    logger.info("[LLM-TAILOR] start template_key=%s role=%r company=%r", template_key, job_role, company)
     try:
         with use_agent_name("jd_generate"):
             raw = await invoke_chat(
@@ -736,16 +767,34 @@ Generate the complete tailored LaTeX resume conforming strictly to the LaTeX tem
         raise
     except Exception as exc:
         if is_transient_gemini_error(exc):
-            return _deterministic_fill(template_latex, profile, job_role, company)
+            latex_out = _deterministic_fill(template_latex, profile, job_role, company)
+            first_30 = "\n".join(latex_out.splitlines()[:30])
+            logger.info(
+                "[LLM-TAILOR] fallback template_key=%s dt=%.2fs chars=%d\n%s",
+                template_key,
+                time.monotonic() - t_gen,
+                len(latex_out),
+                first_30,
+            )
+            return latex_out
         raise
 
-    return _extract_gemini_latex_or_json(
+    latex_out = _extract_gemini_latex_or_json(
         raw,
         template_latex=template_latex,
         profile=profile,
         job_role=job_role,
         company=company,
     )
+    first_30 = "\n".join(latex_out.splitlines()[:30])
+    logger.info(
+        "[LLM-TAILOR] done template_key=%s dt=%.2fs chars=%d\n%s",
+        template_key,
+        time.monotonic() - t_gen,
+        len(latex_out),
+        first_30,
+    )
+    return latex_out
 
 
 def _profile_with_github_projects(
@@ -886,6 +935,7 @@ class JDPipelineState(TypedDict, total=False):
     template_selection_mode: str
     template_rationale: str
     template_latex: str
+    template_dir: Optional[str]
     skills_md: str
 
     # Tavily + JD Summary
@@ -1008,6 +1058,7 @@ async def _select_jd_template(state: JDPipelineState) -> dict:
     Resolve LaTeX style template (supports both User Select and Agent Select when
     requested_template_key is 'auto' / 'agent_select' / empty) and load `Skills.md`.
     """
+    t_tpl = time.monotonic()
     requested = (state.get("requested_template_key") or "").strip().lower()
     if requested in ("", "auto", "agent_select", "agent"):
         template_key, rationale = await _agent_select_template(
@@ -1017,21 +1068,39 @@ async def _select_jd_template(state: JDPipelineState) -> dict:
             state.get("profile") or {},
         )
         selection_mode = "agent_select"
-    elif requested in get_template_names():
+    elif is_valid_template(requested):
         template_key = requested
-        rationale = f"User selected '{template_key}' LaTeX template."
+        tpl_info = get_template_info(template_key)
+        tpl_name = tpl_info.get("name") or tpl_info.get("label") or template_key
+        rationale = f"User selected '{tpl_name}' LaTeX template."
         selection_mode = "user_select"
     else:
         template_key = "executive"
         rationale = "Defaulted to 'executive' ATS LaTeX template."
         selection_mode = "user_select"
 
+    # Never load raw Overleaf .tex from memory; read only if already staged in ephemeral temp_dir
+    template_latex = ""
+    raw_dir = state.get("template_dir")
+    if raw_dir and Path(raw_dir).exists():
+        template_latex = read_loaded_template_tex(Path(raw_dir))
+    elif not is_overleaf_template(template_key):
+        template_latex = get_template(template_key)
+
+    logger.info(
+        "[GEN-TRACE] template metadata resolved requested=%s key=%s mode=%s staged=%s dt=%.3fs",
+        requested,
+        template_key,
+        selection_mode,
+        bool(template_latex),
+        time.monotonic() - t_tpl,
+    )
     skills_md = load_resume_skills_md()
     return {
         "template_key": template_key,
         "template_selection_mode": selection_mode,
         "template_rationale": rationale,
-        "template_latex": get_template(template_key),
+        "template_latex": template_latex,
         "skills_md": skills_md,
         "iterations": state.get("iterations", 0),
         "hitl_rounds": state.get("hitl_rounds", 0),
@@ -1325,34 +1394,58 @@ def _build_hitl_options(state: JDPipelineState, stage: str, evals: dict[str, Any
 async def _gemini_main_node(state: JDPipelineState) -> dict:
     """
     Gemini - as main model:
-    Receives profile, selected LaTeX template structure, Skills.md, Tavily Search,
-    SuperMemory, and any Human-in-the-Loop feedback/new prompt, and generates the
-    whole tailored LaTeX resume.
-    When HITL interrupts are enabled and the human hasn't approved the sample yet,
-    routes the generated sample resume to Human-in-the-Loop (`sample_review`) first.
+    Receives profile, selected LaTeX template structure (loaded ephemerally via use_template),
+    Skills.md, Tavily Search, SuperMemory, and any Human-in-the-Loop feedback/new prompt,
+    and generates the whole tailored LaTeX resume.
     """
+    template_key = state.get("template_key", "executive")
+    staged_dir = state.get("template_dir")
     try:
-        latex_source = await _resume_generate_agent(
-            job_role=state["job_role"],
-            company=state["company"],
-            summary=state["summary"],
-            profile=state["essential_profile"],
-            github_repos=state["github_repos"],
-            template_latex=state["template_latex"],
-            feedback=state.get("feedback", ""),
-            max_projects=max(0, int(state.get("max_projects", 2))),
-            skills_md=state.get("skills_md", ""),
-            company_info=state.get("company_info", ""),
-            user_prompt=state.get("user_prompt", ""),
-            human_feedback=state.get("human_feedback", ""),
-            template_key=state.get("template_key", "executive"),
-        )
+        if staged_dir and Path(staged_dir).exists():
+            temp_dir = Path(staged_dir)
+            effective_tpl_latex = (state.get("template_latex") or "").strip() or read_loaded_template_tex(temp_dir)
+            latex_source = await _resume_generate_agent(
+                job_role=state["job_role"],
+                company=state["company"],
+                summary=state["summary"],
+                profile=state["essential_profile"],
+                github_repos=state["github_repos"],
+                template_latex=effective_tpl_latex,
+                feedback=state.get("feedback", ""),
+                max_projects=max(0, int(state.get("max_projects", 2))),
+                skills_md=state.get("skills_md", ""),
+                company_info=state.get("company_info", ""),
+                user_prompt=state.get("user_prompt", ""),
+                human_feedback=state.get("human_feedback", ""),
+                template_key=template_key,
+            )
+            (temp_dir / "tailored.tex").write_text(latex_source, encoding="utf-8")
+        else:
+            async with use_template(template_key) as temp_dir:
+                effective_tpl_latex = read_loaded_template_tex(temp_dir) or state.get("template_latex") or get_template(template_key)
+                latex_source = await _resume_generate_agent(
+                    job_role=state["job_role"],
+                    company=state["company"],
+                    summary=state["summary"],
+                    profile=state["essential_profile"],
+                    github_repos=state["github_repos"],
+                    template_latex=effective_tpl_latex,
+                    feedback=state.get("feedback", ""),
+                    max_projects=max(0, int(state.get("max_projects", 2))),
+                    skills_md=state.get("skills_md", ""),
+                    company_info=state.get("company_info", ""),
+                    user_prompt=state.get("user_prompt", ""),
+                    human_feedback=state.get("human_feedback", ""),
+                    template_key=template_key,
+                )
+                (temp_dir / "tailored.tex").write_text(latex_source, encoding="utf-8")
+
         sample_evals = compute_resume_evals(
             latex_source=latex_source,
             job_description=state.get("job_description") or state.get("summary", ""),
             job_role=state.get("job_role", ""),
             company=state.get("company", ""),
-            template_key=state.get("template_key", "executive"),
+            template_key=template_key,
             profile=state.get("essential_profile"),
         )
         plan = _build_hitl_plan(state)
@@ -1527,13 +1620,17 @@ async def _human_in_the_loop_node(state: JDPipelineState) -> dict:
             updates["template_key"] = chosen_key
             updates["template_selection_mode"] = "agent_select"
             updates["template_rationale"] = rationale
-            updates["template_latex"] = get_template(chosen_key)
+            updates["template_latex"] = ""
+            updates["template_dir"] = None
             needs_regeneration = True
-        elif cleaned_tpl in get_template_names() and cleaned_tpl != state.get("template_key"):
+        elif is_valid_template(cleaned_tpl) and cleaned_tpl != state.get("template_key"):
             updates["template_key"] = cleaned_tpl
             updates["template_selection_mode"] = "user_select"
-            updates["template_rationale"] = f"User switched to '{cleaned_tpl}' LaTeX template."
-            updates["template_latex"] = get_template(cleaned_tpl)
+            tpl_info = get_template_info(cleaned_tpl)
+            tpl_name = tpl_info.get("name") or tpl_info.get("label") or cleaned_tpl
+            updates["template_rationale"] = f"User switched to '{tpl_name}' LaTeX template."
+            updates["template_latex"] = ""
+            updates["template_dir"] = None
             needs_regeneration = True
 
     max_projects = int(resume_data.get("max_projects", state.get("max_projects", 2)))
@@ -1682,6 +1779,11 @@ async def _compile_jd_pdf(state: JDPipelineState) -> dict:
             "pdf_error": state.get("generation_error") or "No LaTeX source generated.",
         }
     pdf_success, pdf_bytes, pdf_error = await compile_latex_to_pdf(state["latex_source"])
+    staged_dir = state.get("template_dir")
+    if pdf_success and pdf_bytes and staged_dir and Path(staged_dir).exists():
+        pdf_path = Path(staged_dir) / "tailored.pdf"
+        pdf_path.write_bytes(pdf_bytes)
+        pdf_bytes = pdf_path.read_bytes()
     _store_thread_pdf_bytes(state.get("thread_id"), pdf_bytes)
     return {
         "pdf_success": pdf_success,
@@ -1840,6 +1942,7 @@ def _initial_jd_state(
     hitl_approved: Optional[bool] = None,
     max_auto_retries: int = MAX_AUTO_RETRIES_ON_HITL,
     thread_id: Optional[str] = None,
+    template_dir: Optional[str] = None,
 ) -> JDPipelineState:
     resolved_thread = thread_id or str(uuid.uuid4())
     # If caller pre-supplied HITL selections (e.g. from /prepare) or HITL interrupts are off, start approved
@@ -1856,6 +1959,7 @@ def _initial_jd_state(
         "profile": profile,
         "user_id": user_id,
         "requested_template_key": template_key,
+        "template_dir": template_dir,
         "verified_company_info": verified_company_info,
         "selected_profile_projects": selected_profile_projects,
         "selected_github_repos": selected_github_repos,
@@ -2385,11 +2489,21 @@ async def _stream_graph_execution(
 ) -> AsyncGenerator[dict, None]:
     async with use_user_gemini_context(user_id):
         gemini_active = has_effective_gemini(settings)
+        t_stream_start = time.monotonic()
+        t_last_node = t_stream_start
         async for update in _jd_pipeline_graph.astream(
             graph_input,
             config=trace_config,
             stream_mode="updates",
         ):
+            now_mono = time.monotonic()
+            logger.info(
+                "[GEN-TRACE] graph update nodes=%s dt_node=%.2fs dt_total=%.2fs",
+                list(update.keys()),
+                now_mono - t_last_node,
+                now_mono - t_stream_start,
+            )
+            t_last_node = now_mono
             if "__interrupt__" in update:
                 interrupt_val = update["__interrupt__"][0]
                 payload = getattr(interrupt_val, "value", interrupt_val)
@@ -2462,6 +2576,7 @@ async def run_jd_pipeline_stream(
     max_auto_retries: int = MAX_AUTO_RETRIES_ON_HITL,
     thread_id: Optional[str] = None,
     sync_selected_to_supermemory: bool = False,
+    template_dir: Optional[Path | str] = None,
 ) -> AsyncGenerator[dict, None]:
     """Stream progress updates while the new multi-agent LangGraph runs."""
     configure_langsmith_env(settings)
@@ -2495,6 +2610,7 @@ async def run_jd_pipeline_stream(
         hitl_approved=hitl_approved,
         max_auto_retries=max_auto_retries,
         thread_id=thread_id,
+        template_dir=str(template_dir) if template_dir else None,
     )
     trace_config = build_langgraph_trace_config(
         run_name="jd_resume_pipeline_stream",
@@ -2564,9 +2680,25 @@ def _escape_latex(s: str) -> str:
     return s
 
 
+def _infer_placeholder_template(template_latex: str) -> str:
+    """When deterministic fill receives an Overleaf template without {{PLACEHOLDER}} tokens,
+    fall back to the closest compatible self-contained placeholder template."""
+    if "{{NAME}}" in template_latex:
+        return template_latex
+    low = template_latex[:1500].lower()
+    if any(tok in low for tok in ("academic", "mathptmx", "harvard", "curriculum", "publication")):
+        return get_template("classic")
+    if any(tok in low for tok in ("multicol", "paracol", "altacv", "twentysecond", "hipster", "sidebar")):
+        return get_template("compact")
+    if any(tok in low for tok in ("xcolor", "modern", "minimal", "developer")):
+        return get_template("modern")
+    return get_template(get_compatible_core_template_key("executive"))
+
+
 def _deterministic_fill(template_latex: str, profile: dict, job_role: str, company: str) -> str:
     """Fill the fixed LaTeX layout with verified profile data."""
     _ = (job_role, company)
+    template_latex = _infer_placeholder_template(template_latex)
     edu = profile.get("education", [])
     exp = profile.get("experience", [])
     projs = profile.get("projects", [])

@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 from contextvars import ContextVar
 import inspect
+import logging
 import time
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 from app.core.config import get_settings
 from app.core.langsmith import configure_langsmith_env
@@ -76,7 +79,8 @@ def build_chat_model(
         google_api_key=effective_key,
         temperature=temperature,
         max_output_tokens=max_tokens,
-        max_retries=2,
+        timeout=45.0,
+        max_retries=0,
         include_thoughts=False,
         **thinking_kwargs,
     )
@@ -155,7 +159,25 @@ async def invoke_chat(
                         temperature=temperature,
                         max_tokens=max_tokens,
                     )
-                    response = await _ainvoke_model(chat_model, messages, run_config)
+                    t_call = time.monotonic()
+                    logger.info(
+                        "[GEN-TRACE] gemini invoke start agent=%s model=%s attempt=%d/%d prompt_chars=%d",
+                        effective_agent,
+                        candidate_model,
+                        attempt,
+                        trials,
+                        len(system_prompt) + len(user_prompt),
+                    )
+                    response = await asyncio.wait_for(
+                        _ainvoke_model(chat_model, messages, run_config),
+                        timeout=50.0,
+                    )
+                    logger.info(
+                        "[GEN-TRACE] gemini invoke ok agent=%s model=%s dt=%.2fs",
+                        effective_agent,
+                        candidate_model,
+                        time.monotonic() - t_call,
+                    )
 
                     latency_ms = int((time.monotonic() - started) * 1000)
                     if isinstance(response.content, str):
@@ -185,6 +207,14 @@ async def invoke_chat(
                     return text
                 except Exception as exc:
                     last_exc = exc
+                    logger.warning(
+                        "[GEN-TRACE] gemini invoke err agent=%s model=%s attempt=%d dt=%.2fs err=%s",
+                        effective_agent,
+                        candidate_model,
+                        attempt,
+                        time.monotonic() - started,
+                        str(exc)[:180],
+                    )
                     is_blocked, error_code, reason = classify_gemini_error(exc)
                     if is_blocked:
                         latency_ms = int((time.monotonic() - started) * 1000)

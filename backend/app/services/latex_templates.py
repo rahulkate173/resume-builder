@@ -9,6 +9,14 @@ Four production-quality LaTeX resume templates:
 
 from __future__ import annotations
 
+from typing import Any
+
+from app.services.template_loader import (
+    find_template_meta,
+    is_self_contained_latex,
+    load_templates_index,
+)
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Template 1: Executive Monochrome (ATS Gold Standard)
@@ -327,19 +335,151 @@ TEMPLATES: dict[str, dict] = {
 }
 
 
+CORE_TEMPLATE_META: dict[str, dict[str, Any]] = {
+    "executive": {
+        "key": "executive",
+        "label": "Executive",
+        "tag": "ATS",
+        "name": "Executive Monochrome",
+        "description": "ATS gold standard — single column, Jake's Resume inspired. Best for corporate & engineering roles.",
+        "source": "built_in",
+        "page": 0,
+        "author": "BuildCV",
+        "license": "MIT",
+        "documentclass": "article",
+        "top_pick": True,
+        "tags": ["ATS", "Single-Column", "Engineering"],
+    },
+    "modern": {
+        "key": "modern",
+        "label": "Modern",
+        "tag": "Tech",
+        "name": "Modern Tech Minimal",
+        "description": "Clean layout with monospace metadata. Ideal for tech & startup roles.",
+        "source": "built_in",
+        "page": 0,
+        "author": "BuildCV",
+        "license": "MIT",
+        "documentclass": "article",
+        "top_pick": True,
+        "tags": ["Minimal", "Tech", "Startup"],
+    },
+    "classic": {
+        "key": "classic",
+        "label": "Classic",
+        "tag": "Academic",
+        "name": "Classic Serif Academic",
+        "description": "Traditional Harvard/Ivy-style layout. Perfect for research, academia, and finance.",
+        "source": "built_in",
+        "page": 0,
+        "author": "BuildCV",
+        "license": "MIT",
+        "documentclass": "article",
+        "top_pick": True,
+        "tags": ["Academic", "Serif", "Research"],
+    },
+    "compact": {
+        "key": "compact",
+        "label": "Compact",
+        "tag": "Senior",
+        "name": "Compact Two-Column",
+        "description": "High-density layout for senior engineers with extensive experience.",
+        "source": "built_in",
+        "page": 0,
+        "author": "BuildCV",
+        "license": "MIT",
+        "documentclass": "article",
+        "top_pick": False,
+        "tags": ["Two-Column", "Senior", "High-Density"],
+    },
+}
+
 def get_template_names() -> list[str]:
+    """Return core built-in template keys (with {{PLACEHOLDER}} tokens)."""
     return list(TEMPLATES.keys())
 
 
+def get_all_template_names() -> list[str]:
+    """Return all valid template keys from lightweight templates_index.json."""
+    keys = list(TEMPLATES.keys())
+    seen = set(keys)
+    for item in load_templates_index():
+        k = str(item.get("id") or item.get("key") or "").strip().lower()
+        if k and k not in seen:
+            seen.add(k)
+            keys.append(k)
+    return keys
+
+
+def is_overleaf_template(key: str) -> bool:
+    meta = find_template_meta(key)
+    return bool(meta and str(meta.get("source") or "").lower() == "overleaf")
+
+
+def is_valid_template(key: str) -> bool:
+    cleaned = (key or "").strip().lower()
+    if cleaned in TEMPLATES:
+        return True
+    return find_template_meta(cleaned) is not None
+
+
+def get_compatible_core_template_key(key: str) -> str:
+    """Pick the closest built-in placeholder template using lightweight metadata only."""
+    cleaned = (key or "").strip().lower()
+    if cleaned in TEMPLATES:
+        return cleaned
+    entry = find_template_meta(cleaned)
+    if not entry:
+        return "executive"
+    haystack = " ".join([
+        str(entry.get("name") or entry.get("label") or ""),
+        str(entry.get("description") or ""),
+        str(entry.get("category") or ""),
+        str(entry.get("documentclass") or ""),
+        " ".join(str(t) for t in (entry.get("tags") or [])),
+    ]).lower()
+    if any(tok in haystack for tok in ("academic", "curriculum", "professor", "phd", "research", "harvard", "serif", "publication")):
+        return "classic"
+    if any(tok in haystack for tok in ("two-column", "two column", "paracol", "multicol", "sidebar", "altacv", "twentysecond", "hipster", "moderncv")):
+        return "compact"
+    if any(tok in haystack for tok in ("minimal", "modern", "developer", "software", "tech", "clean")):
+        return "modern"
+    return "executive"
+
+
 def get_template(key: str) -> str:
-    return TEMPLATES.get(key, TEMPLATES["executive"])["template"]
+    """Return built-in template source, or compatible core layout when called without temp_dir."""
+    cleaned = (key or "").strip().lower()
+    if cleaned in TEMPLATES:
+        return TEMPLATES[cleaned]["template"]
+    return TEMPLATES[get_compatible_core_template_key(cleaned)]["template"]
 
 
-def get_template_info(key: str) -> dict:
-    return TEMPLATES.get(key, TEMPLATES["executive"])
+def get_template_info(key: str) -> dict[str, Any]:
+    cleaned = (key or "").strip().lower()
+    if cleaned in TEMPLATES:
+        return TEMPLATES[cleaned]
+    meta = find_template_meta(cleaned)
+    if meta:
+        return dict(meta)
+    return TEMPLATES["executive"]
 
 
 def get_all_templates() -> dict[str, dict]:
-    """Return metadata for all templates (without raw LaTeX source)."""
+    """Return metadata for core templates (without raw LaTeX source)."""
     return {k: {kk: vv for kk, vv in v.items() if kk != "template"}
             for k, v in TEMPLATES.items()}
+
+
+def get_template_catalog() -> dict[str, Any]:
+    """Return full catalog strictly from templates_index.json (never loads raw .tex)."""
+    index = load_templates_index()
+    built_in = [item for item in index if str(item.get("source") or "") == "built_in"]
+    overleaf = [item for item in index if str(item.get("source") or "") == "overleaf"]
+    if not built_in:
+        built_in = [dict(CORE_TEMPLATE_META[k]) for k in TEMPLATES.keys()]
+    return {
+        "built_in": built_in,
+        "overleaf": overleaf,
+        "total": len(built_in) + len(overleaf),
+    }

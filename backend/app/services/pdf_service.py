@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import re
+import time
 from datetime import datetime
 from typing import Any, Optional
 
@@ -20,6 +22,7 @@ import httpx
 from app.core.config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 def _is_pdf_response(resp: httpx.Response) -> bool:
@@ -53,24 +56,29 @@ async def compile_latex_to_pdf(
     Compile LaTeX → PDF bytes. 3-tier fallback chain.
     Returns (success, pdf_bytes, error_message).
     """
+    t0 = time.perf_counter()
     backend = settings.latex_backend.lower()
+    logger.info("[GEN-TRACE] compile_latex_to_pdf start backend=%s latex_chars=%d", backend, len(latex_source or ""))
 
     if backend == "local":
-        return await _compile_local(latex_source)
+        ok, pdf, err = await _compile_local(latex_source)
+        logger.info("[LATEX-COMPILE] backend=local ok=%s pdf_bytes=%d dt=%.2fs err=%s", ok, len(pdf or b""), time.perf_counter() - t0, err[:160])
+        return ok, pdf, err
 
     # Try online services first
     ok, pdf, err = await _compile_ytotech(latex_source)
     if ok:
+        logger.info("[LATEX-COMPILE] backend=ytotech ok=True pdf_bytes=%d dt=%.2fs", len(pdf or b""), time.perf_counter() - t0)
         return True, pdf, ""
 
     ok, pdf, err2 = await _compile_latexonline(latex_source)
     if ok:
+        logger.info("[LATEX-COMPILE] backend=latexonline ok=True pdf_bytes=%d dt=%.2fs", len(pdf or b""), time.perf_counter() - t0)
         return True, pdf, ""
 
-    # Both online services failed — use Python-native fallback
-    # We can't produce a LaTeX-rendered PDF without a LaTeX engine,
-    # but we can return a placeholder and let export_pdf handle it
-    return False, None, f"Online LaTeX failed: ytotech={err}; latexonline={err2}"
+    combined_err = f"Online LaTeX failed: ytotech={err}; latexonline={err2}"
+    logger.warning("[LATEX-COMPILE] ok=False dt=%.2fs %s", time.perf_counter() - t0, combined_err[:300])
+    return False, None, combined_err
 
 
 async def generate_pdf_from_resume_doc(
@@ -95,8 +103,9 @@ async def generate_pdf_from_resume_doc(
 
 async def _compile_ytotech(latex_source: str) -> tuple[bool, Optional[bytes], str]:
     """latex.ytotech.com — JSON body, returns PDF."""
+    t0 = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=25.0) as client:
             resp = await client.post(
                 "https://latex.ytotech.com/builds/sync",
                 json={
@@ -106,31 +115,41 @@ async def _compile_ytotech(latex_source: str) -> tuple[bool, Optional[bytes], st
             )
             if _is_pdf_response(resp):
                 return True, resp.content, ""
-            return False, None, f"ytotech HTTP {resp.status_code}: {resp.text[:150]}"
+            err_msg = f"ytotech HTTP {resp.status_code}: {resp.text[:250]}"
+            logger.warning("[GEN-TRACE] %s (%.2fs)", err_msg, time.perf_counter() - t0)
+            return False, None, err_msg
     except httpx.TimeoutException:
+        logger.warning("[GEN-TRACE] ytotech timed out after %.2fs", time.perf_counter() - t0)
         return False, None, "ytotech: timed out"
     except Exception as e:
+        logger.warning("[GEN-TRACE] ytotech error after %.2fs: %s", time.perf_counter() - t0, e)
         return False, None, f"ytotech: {e}"
 
 
 async def _compile_latexonline(latex_source: str) -> tuple[bool, Optional[bytes], str]:
-    """latexonline.cc — form-data POST."""
+    """latexonline.cc — GET ?text=... (POST /compile returns 404)."""
     url = getattr(settings, "latex_online_url", "https://latexonline.cc/compile")
+    t0 = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(url, data={"code": latex_source})
+        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+            resp = await client.get(url, params={"text": latex_source})
             if _is_pdf_response(resp):
                 return True, resp.content, ""
-            return False, None, f"latexonline HTTP {resp.status_code}: {resp.text[:150]}"
+            err_msg = f"latexonline HTTP {resp.status_code}: {resp.text[:250]}"
+            logger.warning("[GEN-TRACE] %s (%.2fs)", err_msg, time.perf_counter() - t0)
+            return False, None, err_msg
     except httpx.TimeoutException:
+        logger.warning("[GEN-TRACE] latexonline timed out after %.2fs", time.perf_counter() - t0)
         return False, None, "latexonline: timed out"
     except Exception as e:
+        logger.warning("[GEN-TRACE] latexonline error after %.2fs: %s", time.perf_counter() - t0, e)
         return False, None, f"latexonline: {e}"
 
 
 async def _compile_local(latex_source: str) -> tuple[bool, Optional[bytes], str]:
-    """Local pdflatex binary."""
+    """Local pdflatex binary with -halt-on-error and strict 25s timeout."""
     import tempfile, os
+    t0 = time.perf_counter()
     with tempfile.TemporaryDirectory() as tmpdir:
         tex_path = os.path.join(tmpdir, "resume.tex")
         pdf_path = os.path.join(tmpdir, "resume.pdf")
@@ -138,20 +157,33 @@ async def _compile_local(latex_source: str) -> tuple[bool, Optional[bytes], str]
             f.write(latex_source)
         try:
             proc = await asyncio.create_subprocess_exec(
-                "pdflatex", "-interaction=nonstopmode",
-                "-output-directory", tmpdir, tex_path,
+                "pdflatex",
+                "-interaction=nonstopmode",
+                "-halt-on-error",
+                "-output-directory",
+                tmpdir,
+                tex_path,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=tmpdir,
             )
-            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=25.0)
             if os.path.exists(pdf_path):
                 with open(pdf_path, "rb") as f:
                     return True, f.read(), ""
-            return False, None, f"pdflatex failed: {stderr.decode(errors='ignore')[:300]}"
+            out_tail = (stdout or b"").decode(errors="ignore")[-400:]
+            err_tail = (stderr or b"").decode(errors="ignore")[-300:]
+            msg = f"pdflatex exit={proc.returncode} (%.2fs): {err_tail or out_tail}" % (time.perf_counter() - t0)
+            logger.warning("[GEN-TRACE] %s", msg)
+            return False, None, msg
         except FileNotFoundError:
             return False, None, "pdflatex not found"
         except asyncio.TimeoutError:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            logger.warning("[GEN-TRACE] local pdflatex timed out after 25s")
             return False, None, "pdflatex timed out"
         except Exception as e:
             return False, None, str(e)

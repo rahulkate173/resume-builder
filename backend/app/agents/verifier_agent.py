@@ -10,11 +10,15 @@ and one-page formatting checks.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import re
 import time
 from textwrap import dedent
 from typing import Any, Awaitable, Callable, Optional
+
+logger = logging.getLogger(__name__)
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
@@ -29,7 +33,7 @@ from app.services.ats_mcp_service import (
     evaluate_resume_with_ats_mcp,
     extract_plain_text_from_latex,
 )
-from app.services.latex_templates import get_template_names
+from app.services.latex_templates import get_template_names, is_valid_template
 from app.services.pdf_service import compile_latex_to_pdf, get_pdf_page_count, validate_latex
 from app.services.secrets_service import (
     classify_gemini_error,
@@ -138,7 +142,7 @@ def compute_resume_evals(
     valid_latex = bool(checks.get("latex_valid"))
     placeholders_clean = bool(checks.get("placeholders_clean"))
     has_latex_output = bool((latex_source or "").strip()) and len(plain_text) >= 20
-    has_template_key = template_key in get_template_names()
+    has_template_key = is_valid_template(template_key)
     has_job_metadata = bool((job_role or "").strip() or (company or "").strip() or len(plain_text) >= 20)
     editor_issues: list[str] = []
     if not has_latex_output:
@@ -377,7 +381,15 @@ async def verify_resume_with_groq_agent(
             f"LaTeX validation failed: {'; '.join(latex_issues)}",
         )
 
+    t_compile = time.monotonic()
     pdf_success, pdf_bytes, pdf_error = await compile_fn(latex_source)
+    logger.info(
+        "[GEN-TRACE] verifier compile_fn done ok=%s pdf_bytes=%d dt=%.2fs err=%s",
+        pdf_success,
+        len(pdf_bytes or b""),
+        time.monotonic() - t_compile,
+        (pdf_error or "")[:160],
+    )
     page_count = get_pdf_page_count(pdf_bytes) if pdf_success and pdf_bytes else None
     other_checks = run_other_resume_checks(
         latex_source=latex_source,
@@ -485,7 +497,10 @@ async def verify_resume_with_groq_agent(
                     }
                     final_text = ""
                     for _turn in range(3):
-                        ai_msg = await agent_llm.ainvoke(messages, config=run_config)
+                        ai_msg = await asyncio.wait_for(
+                            agent_llm.ainvoke(messages, config=run_config),
+                            timeout=35.0,
+                        )
                         messages.append(ai_msg)
                         tool_calls = getattr(ai_msg, "tool_calls", None) or []
                         if not tool_calls:

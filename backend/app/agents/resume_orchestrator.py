@@ -44,7 +44,8 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.langsmith import build_langgraph_trace_config, configure_langsmith_env, load_resume_skills_md, traceable
 from app.services.ats_mcp_service import evaluate_resume_with_ats_mcp, extract_plain_text_from_latex
-from app.services.latex_templates import get_template, get_template_names
+from app.services.latex_templates import get_template, get_template_names, is_overleaf_template, is_valid_template
+from app.services.template_loader import read_loaded_template_tex, use_template
 from app.services.pdf_service import compile_latex_to_pdf, get_pdf_page_count, validate_latex
 from app.services.resume_parser_service import extract_pdf_text_and_links
 from app.services.secrets_service import (
@@ -696,9 +697,8 @@ async def _evidence_and_claim_validator_node(state: ResumeOrchestratorState) -> 
 )
 async def _resume_planner_and_section_selector_node(state: ResumeOrchestratorState) -> dict[str, Any]:
     t0 = time.perf_counter()
-    requested = (state.get("template") or "auto").strip()
-    valid_templates = get_template_names()
-    if requested == "auto" or requested not in valid_templates:
+    requested = (state.get("template") or "auto").strip().lower()
+    if requested == "auto" or not is_valid_template(requested):
         tpl_key, tpl_rationale = jd_resume_pipeline.select_jd_template_auto(
             state.get("role", ""),
             state.get("company", ""),
@@ -784,10 +784,10 @@ async def _resume_content_writer_node(state: ResumeOrchestratorState) -> dict[st
             "Remove ungrounded claims: " + "; ".join(state["unsupported_claim_findings"])
         )
     effective_feedback = "\n".join(dict.fromkeys(c for c in feedback_chunks if c))
-    requested_tpl = (state.get("template") or "").strip()
+    requested_tpl = (state.get("template") or "").strip().lower()
     effective_tpl = (
         requested_tpl
-        if requested_tpl and requested_tpl != "auto" and requested_tpl in get_template_names()
+        if requested_tpl and requested_tpl != "auto" and is_valid_template(requested_tpl)
         else state.get("template_key", "classic")
     )
 
@@ -807,25 +807,45 @@ async def _resume_content_writer_node(state: ResumeOrchestratorState) -> dict[st
         f"ATS keywords: {', '.join(reqs.get('ats_keywords') or [])}\n"
         f"Job description: {str(state.get('jd', ''))[:1200]}"
     ).strip()
-    template_latex = str(get_template(effective_tpl))
-
-    async with use_user_gemini_context(user_id):
-        with use_agent_name("resume_content_writer"):
-            latex_source = await jd_resume_pipeline._resume_generate_agent(
-                job_role=state.get("role", ""),
-                company=state.get("company", ""),
-                summary=rich_summary,
-                profile=filtered_profile,
-                github_repos=state.get("ranked_projects") or [],
-                template_latex=template_latex,
-                feedback=effective_feedback,
-                max_projects=int(state.get("max_projects", 2)),
-                skills_md=load_resume_skills_md(),
-                company_info=(state.get("company_context") or {}).get("raw_context", ""),
-                user_prompt=state.get("user_prompt", ""),
-                human_feedback=str(state.get("human_feedback") or ""),
-                template_key=effective_tpl,
-            )
+    if is_overleaf_template(effective_tpl):
+        async with use_template(effective_tpl) as temp_dir:
+            template_latex = read_loaded_template_tex(temp_dir) or str(get_template(effective_tpl))
+            async with use_user_gemini_context(user_id):
+                with use_agent_name("resume_content_writer"):
+                    latex_source = await jd_resume_pipeline._resume_generate_agent(
+                        job_role=state.get("role", ""),
+                        company=state.get("company", ""),
+                        summary=rich_summary,
+                        profile=filtered_profile,
+                        github_repos=state.get("ranked_projects") or [],
+                        template_latex=template_latex,
+                        feedback=effective_feedback,
+                        max_projects=int(state.get("max_projects", 2)),
+                        skills_md=load_resume_skills_md(),
+                        company_info=(state.get("company_context") or {}).get("raw_context", ""),
+                        user_prompt=state.get("user_prompt", ""),
+                        human_feedback=str(state.get("human_feedback") or ""),
+                        template_key=effective_tpl,
+                    )
+    else:
+        template_latex = str(get_template(effective_tpl))
+        async with use_user_gemini_context(user_id):
+            with use_agent_name("resume_content_writer"):
+                latex_source = await jd_resume_pipeline._resume_generate_agent(
+                    job_role=state.get("role", ""),
+                    company=state.get("company", ""),
+                    summary=rich_summary,
+                    profile=filtered_profile,
+                    github_repos=state.get("ranked_projects") or [],
+                    template_latex=template_latex,
+                    feedback=effective_feedback,
+                    max_projects=int(state.get("max_projects", 2)),
+                    skills_md=load_resume_skills_md(),
+                    company_info=(state.get("company_context") or {}).get("raw_context", ""),
+                    user_prompt=state.get("user_prompt", ""),
+                    human_feedback=str(state.get("human_feedback") or ""),
+                    template_key=effective_tpl,
+                )
 
     prompt_tokens = max(1, len((state.get("jd", "") + summary).split()) * 2)
     completion_tokens = max(1, len(latex_source) // _TOKEN_EST_DIVISOR)

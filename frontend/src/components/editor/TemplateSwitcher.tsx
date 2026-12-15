@@ -1,5 +1,9 @@
-import { useResumeStore } from '@/store/useResumeStore'
+import { useState } from 'react'
 import clsx from 'clsx'
+import { Eye, LayoutGrid } from 'lucide-react'
+import { useResumeStore } from '@/store/useResumeStore'
+import ResumeFormatPreviewModal from '@/components/editor/ResumeFormatPreviewModal'
+import { getTemplateByKey } from '@/data/templates'
 
 export const RESUME_TEMPLATES = [
   { key: 'executive', label: 'Executive', tag: 'ATS' },
@@ -10,13 +14,19 @@ export const RESUME_TEMPLATES = [
 
 export default function TemplateSwitcher() {
   const { activeTemplate, setActiveTemplate } = useResumeStore()
+  const [modalOpen, setModalOpen] = useState(false)
+  const [modalMode, setModalMode] = useState<'gallery' | 'preview'>('gallery')
+
+  const activeMeta = getTemplateByKey(activeTemplate)
+  const isOverleaf = activeMeta?.source === 'overleaf'
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1 flex-wrap">
       <span className="text-xs text-zinc-500 mr-1 font-mono">Template:</span>
       {RESUME_TEMPLATES.map(({ key, label, tag }) => (
         <button
           key={key}
+          type="button"
           id={`template-${key}`}
           onClick={() => setActiveTemplate(key)}
           className={clsx(
@@ -35,6 +45,49 @@ export default function TemplateSwitcher() {
           </span>
         </button>
       ))}
+
+      {isOverleaf && activeMeta && (
+        <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white text-[#09090B] text-xs font-semibold">
+          {activeMeta.label}
+          <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-black/10">
+            p.{activeMeta.page}
+          </span>
+        </span>
+      )}
+
+      <button
+        type="button"
+        onClick={() => {
+          setModalMode('preview')
+          setModalOpen(true)
+        }}
+        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent hover:border-[#27272A]"
+        title="Preview active format"
+      >
+        <Eye className="w-3.5 h-3.5" />
+        Preview
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setModalMode('gallery')
+          setModalOpen(true)
+        }}
+        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent hover:border-[#27272A]"
+        title="Browse Overleaf CV formats"
+      >
+        <LayoutGrid className="w-3.5 h-3.5" />
+        Overleaf
+      </button>
+
+      <ResumeFormatPreviewModal
+        open={modalOpen}
+        selectedKey={activeTemplate}
+        initialMode={modalMode}
+        onSelect={(key) => setActiveTemplate(key)}
+        onClose={() => setModalOpen(false)}
+      />
     </div>
   )
 }

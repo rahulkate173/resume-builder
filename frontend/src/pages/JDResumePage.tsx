@@ -17,7 +17,7 @@ import {
   type JDProfileExperienceCandidate,
   type JDProfileProjectCandidate,
 } from '@/api/client'
-import { RESUME_TEMPLATES } from '@/components/editor/TemplateSwitcher'
+import ResumeFormatSelector from '@/components/editor/ResumeFormatSelector'
 
 interface PipelineStep {
   agent: string
@@ -563,19 +563,11 @@ export default function JDResumePage() {
             </div>
 
             {/* Resume format */}
-            <div>
-              <label htmlFor="jd-template" className="label">Resume Format</label>
-              <select
-                id="jd-template"
-                className="input"
-                value={form.templateKey}
-                onChange={(e) => setForm({ ...form, templateKey: e.target.value })}
-              >
-                {RESUME_TEMPLATES.map(({ key, label, tag }) => (
-                  <option key={key} value={key}>{label} ({tag})</option>
-                ))}
-              </select>
-            </div>
+            <ResumeFormatSelector
+              id="jd-template"
+              value={form.templateKey}
+              onChange={(nextKey) => setForm({ ...form, templateKey: nextKey })}
+            />
 
             {/* Job Description */}
             <div>
@@ -762,19 +754,12 @@ export default function JDResumePage() {
               </div>
 
               {pausedThreadId && (
-                <div>
-                  <label htmlFor="hitl-template" className="label">Resume Format</label>
-                  <select
-                    id="hitl-template"
-                    className="input text-xs"
-                    value={form.templateKey}
-                    onChange={(e) => setForm({ ...form, templateKey: e.target.value })}
-                  >
-                    {RESUME_TEMPLATES.map(({ key, label, tag }) => (
-                      <option key={key} value={key}>{label} ({tag})</option>
-                    ))}
-                  </select>
-                </div>
+                <ResumeFormatSelector
+                  id="hitl-template"
+                  value={form.templateKey}
+                  onChange={(nextKey) => setForm({ ...form, templateKey: nextKey })}
+                  compact
+                />
               )}
 
               {/* Saved Profile Projects */}

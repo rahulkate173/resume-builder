@@ -20,7 +20,8 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.langsmith import build_langgraph_trace_config, configure_langsmith_env
 from app.services.pdf_service import compile_latex_to_pdf, validate_latex
-from app.services.latex_templates import get_template, get_template_names
+from app.services.latex_templates import get_template, get_template_names, is_overleaf_template, is_valid_template
+from app.services.template_loader import read_loaded_template_tex, use_template
 from app.services.ats_mcp_service import evaluate_resume_with_ats_mcp
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
@@ -91,6 +92,13 @@ async def _run_agent1(
     try:
         profile_json = json.dumps(profile, indent=2, default=str)
         feedback_block = f"\n\n## Previous Attempt Feedback\n{feedback}" if feedback else ""
+        overleaf_hint = (
+            "\nNote: This is an Overleaf CV reference template without {{PLACEHOLDER}} tokens. "
+            "Preserve its visual layout, typography, colors, and sections, replace all sample text "
+            "with verified candidate data, and ensure self-contained pdflatex compilability."
+            if (is_overleaf_template(template_key) or "{{NAME}}" not in template_latex)
+            else ""
+        )
         user_msg = dedent(f"""\
 ## Target Role
 Job Role: {job_role}
@@ -102,9 +110,9 @@ Company: {company}
 ## Candidate Profile (JSON)
 {profile_json}
 
-## Template: {template_key}
-Fill ALL {{PLACEHOLDER}} tokens:
-{template_latex}
+## Template: {template_key}{overleaf_hint}
+Fill ALL {{PLACEHOLDER}} tokens (or adapt the Overleaf layout completely):
+{template_latex[:9000]}
 {feedback_block}
 
 ## Output
@@ -171,29 +179,42 @@ class PipelineState(TypedDict, total=False):
 
 
 async def _select_template(state: PipelineState) -> dict:
-    available = get_template_names()
-    template_key = state["requested_template_key"]
+    template_key = (state["requested_template_key"] or "").strip().lower()
     # Step 1: Template selection
-    if template_key == "auto" or template_key not in available:
+    if template_key == "auto" or not is_valid_template(template_key):
         template_key = "classic"
     return {
         "template_key": template_key,
-        "template_latex": get_template(template_key),
+        "template_latex": "" if is_overleaf_template(template_key) else get_template(template_key),
         "feedback": "",
         "iterations": 0,
     }
 
 
 async def _generate_resume(state: PipelineState) -> dict:
-    latex_source = await _run_agent1(
-        job_role=state["job_role"],
-        company=state["company"],
-        job_description=state["job_description"],
-        profile=state["profile"],
-        template_key=state["template_key"],
-        template_latex=state["template_latex"],
-        feedback=state.get("feedback", ""),
-    )
+    tpl_key = state["template_key"]
+    if not (state.get("template_latex") or "").strip():
+        async with use_template(tpl_key) as temp_dir:
+            tpl_tex = read_loaded_template_tex(temp_dir) or get_template(tpl_key)
+            latex_source = await _run_agent1(
+                job_role=state["job_role"],
+                company=state["company"],
+                job_description=state["job_description"],
+                profile=state["profile"],
+                template_key=tpl_key,
+                template_latex=tpl_tex,
+                feedback=state.get("feedback", ""),
+            )
+    else:
+        latex_source = await _run_agent1(
+            job_role=state["job_role"],
+            company=state["company"],
+            job_description=state["job_description"],
+            profile=state["profile"],
+            template_key=tpl_key,
+            template_latex=state["template_latex"],
+            feedback=state.get("feedback", ""),
+        )
     return {"latex_source": latex_source}
 
 
@@ -372,6 +393,8 @@ def _deterministic_fill(
     company: str,
 ) -> str:
     """Fill template placeholders with profile data (no LLM)."""
+    if "{{NAME}}" not in template_latex:
+        template_latex = get_template("executive")
     exp = profile.get("experience", [{}])
     edu = profile.get("education", [{}])
     projs = profile.get("projects", [{}])

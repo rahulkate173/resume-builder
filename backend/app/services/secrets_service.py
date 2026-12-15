@@ -527,6 +527,21 @@ def classify_gemini_error(exc: Exception) -> tuple[bool, str, str]:
     msg = str(exc) or name
     haystack = f"{name} {msg}".lower()
 
+    transient_markers = (
+        "deadline_exceeded",
+        "deadline exceeded",
+        "504",
+        "503",
+        "502",
+        "unavailable",
+        "high demand",
+        "overloaded",
+        "timed out",
+        "timeout",
+    )
+    if any(marker in haystack for marker in transient_markers) and "429" not in haystack and "quota" not in haystack:
+        return False, "model_unavailable", f"Transient model demand/availability error ({name}): {msg[:180]}"
+
     quota_markers = (
         "resource_exhausted",
         "resourceexhausted",
@@ -537,7 +552,8 @@ def classify_gemini_error(exc: Exception) -> tuple[bool, str, str]:
         "ratelimit",
         "free tier",
         "free_tier",
-        "exceeded",
+        "limit exceeded",
+        "quota exceeded",
         "too many requests",
     )
     auth_markers = (
@@ -557,11 +573,6 @@ def classify_gemini_error(exc: Exception) -> tuple[bool, str, str]:
         return True, "quota_exhausted", f"Quota / free-tier limit reached ({name}): {msg[:180]}"
     if any(marker in haystack for marker in auth_markers):
         return True, "key_blocked_or_invalid", f"API key rejected or blocked ({name}): {msg[:180]}"
-    if any(
-        marker in haystack
-        for marker in ("503", "unavailable", "high demand", "overloaded", "502", "504", "timeout")
-    ):
-        return False, "model_unavailable", f"Transient model demand/availability error ({name}): {msg[:180]}"
     return False, name, msg[:180]
 
 
@@ -580,6 +591,8 @@ def is_transient_gemini_error(exc: Exception) -> bool:
         "temporarily",
         "timed out",
         "timeout",
+        "deadline_exceeded",
+        "deadline exceeded",
         "connection",
         "not found",
         "404",

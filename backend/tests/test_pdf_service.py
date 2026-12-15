@@ -18,6 +18,9 @@ class _MockAsyncClient:
     async def __aexit__(self, *_args):
         return None
 
+    async def get(self, *_args, **_kwargs):
+        return self.response
+
     async def post(self, *_args, **_kwargs):
         return self.response
 
