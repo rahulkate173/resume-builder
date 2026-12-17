@@ -98,6 +98,9 @@ async def _ensure_indexes() -> None:
     # copilot threads & persistent LangGraph checkpointer collections
     await db.copilot_threads.create_index("thread_id", unique=True)
     await db.copilot_threads.create_index([("user_id", 1), ("updated_at", -1)])
+    # user custom templates
+    await db.user_templates.create_index([("user_id", 1), ("template_key", 1)], unique=True)
+    await db.user_templates.create_index([("user_id", 1), ("created_at", -1)])
     await db.copilot_checkpoints.create_index(
         [("thread_id", 1), ("checkpoint_ns", 1), ("checkpoint_id", -1)]
     )

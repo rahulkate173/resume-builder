@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Search, Building2, Sparkles, ArrowRight,
   CheckCircle2, Loader2, AlertCircle, MinusCircle,
@@ -81,14 +81,16 @@ function mergePipelineStep(prev: PipelineStep[], nextStep: PipelineStep): Pipeli
 
 export default function JDResumePage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const abortRef = useRef<AbortController | null>(null)
+  const initialTemplateParam = searchParams.get('template')?.trim()
 
   const [form, setForm] = useState({
     jobRole: '',
     company: '',
     companyUrl: '',
     jobDescription: '',
-    templateKey: 'executive',
+    templateKey: initialTemplateParam || 'executive',
   })
   const [running, setRunning]         = useState(false)
   const [done, setDone]               = useState(false)

@@ -9,7 +9,7 @@ async def test_health_endpoint(client):
     assert resp.status_code == 200
     body = resp.json()
     assert "status" in body
-    assert body["version"] == "2.0.0"
+    assert body["version"] == "2.1.0"
     assert "database" in body
     assert "ai_available" in body
 

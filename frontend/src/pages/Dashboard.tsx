@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Plus, Trash2, Copy, FileText, Loader2, Target, Cpu, Sparkles, BrainCircuit, ArrowRight, Upload, Github } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { resumeApi } from '@/api/client'
+import { resumeApi, templatesApi } from '@/api/client'
 import { useAuthStore } from '@/store/useAuthStore'
 import { useResumeStore } from '@/store/useResumeStore'
-import { getTemplateDisplayLabel } from '@/data/templates'
+import { getTemplateDisplayLabel, registerCustomTemplates } from '@/data/templates'
 
 interface ResumeListItem {
   id: string; title: string; job_role: string; company: string
@@ -39,7 +39,13 @@ export default function Dashboard() {
     }
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    load()
+    templatesApi
+      .listCustom()
+      .then((res) => registerCustomTemplates(res.data?.templates || []))
+      .catch(() => {})
+  }, [])
 
   const handleDelete = async (id: string) => {
     if (!confirm('Delete this resume? This cannot be undone.')) return

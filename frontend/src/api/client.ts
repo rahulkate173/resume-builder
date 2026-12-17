@@ -15,7 +15,7 @@ const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1$/i, '')
 
 export function resolveBackendUrl(path: string): string {
   const trimmed = path.trim()
-  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (/^(?:https?:|data:|blob:)/i.test(trimmed)) return trimmed
   if (trimmed.startsWith('/api/')) return `${API_ORIGIN}${trimmed}`
   if (trimmed.startsWith('/')) return `${API_BASE_URL}${trimmed}`
   return `${API_BASE_URL}/${trimmed}`
@@ -871,7 +871,8 @@ export interface TemplateCatalogItem {
   category?: string
   tag: string
   description: string
-  source: 'built_in' | 'overleaf'
+  source: 'built_in' | 'overleaf' | 'custom'
+  source_type?: 'screenshot' | 'pdf' | 'text' | 'latex'
   page: number
   overleaf_id?: string
   slug?: string
@@ -887,20 +888,82 @@ export interface TemplateCatalogItem {
   thumbnail_url?: string
   preview_image?: string
   has_latex?: boolean
+  has_pdf?: boolean
+  compiled_ok?: boolean
+  compile_error?: string
+  model_used?: string
+  source_notes?: string
+  created_at?: string
+  updated_at?: string
 }
 
 export interface TemplateDetailResponse extends TemplateCatalogItem {
   latex_source: string
+  sample_latex?: string
 }
 
 export const templatesApi = {
-  list: (params?: { q?: string; page?: number; source?: 'built_in' | 'overleaf' }) =>
-    api.get<{ built_in: TemplateCatalogItem[]; overleaf: TemplateCatalogItem[]; total: number }>(
-      '/templates',
-      { params }
-    ),
+  list: (params?: { q?: string; page?: number; source?: 'built_in' | 'overleaf' | 'custom' }) =>
+    api.get<{
+      built_in: TemplateCatalogItem[]
+      overleaf: TemplateCatalogItem[]
+      custom?: TemplateCatalogItem[]
+      total: number
+    }>('/templates', { params }),
 
   get: (key: string) => api.get<TemplateDetailResponse>(`/templates/${encodeURIComponent(key)}`),
+
+  listCustom: () =>
+    api.get<{ templates: TemplateCatalogItem[]; total: number }>('/templates/custom'),
+
+  generateCustom: (payload: {
+    file?: File | null
+    pastedText?: string
+    name?: string
+    styleNotes?: string
+    compilePreview?: boolean
+  }) => {
+    const form = new FormData()
+    if (payload.file) form.append('file', payload.file)
+    if (payload.pastedText) form.append('pasted_text', payload.pastedText)
+    if (payload.name) form.append('name', payload.name)
+    if (payload.styleNotes) form.append('style_notes', payload.styleNotes)
+    form.append('compile_preview', String(payload.compilePreview ?? true))
+    return api.post<TemplateDetailResponse>('/templates/custom/generate', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180_000,
+    })
+  },
+
+  getCustom: (key: string) =>
+    api.get<TemplateDetailResponse>(`/templates/custom/${encodeURIComponent(key)}`),
+
+  updateCustom: (
+    key: string,
+    payload: {
+      name?: string
+      description?: string
+      tag?: string
+      tags?: string[]
+      latex_source?: string
+      recompile_preview?: boolean
+    },
+  ) =>
+    api.put<TemplateDetailResponse>(`/templates/custom/${encodeURIComponent(key)}`, payload, {
+      timeout: 120_000,
+    }),
+
+  deleteCustom: (key: string) =>
+    api.delete(`/templates/custom/${encodeURIComponent(key)}`),
+
+  fetchCustomPdfBlobUrl: async (key: string): Promise<string> => {
+    const resp = await api.get(`/templates/custom/${encodeURIComponent(key)}/preview-pdf`, {
+      responseType: 'blob',
+      timeout: 60_000,
+    })
+    const blob = new Blob([resp.data], { type: 'application/pdf' })
+    return URL.createObjectURL(blob)
+  },
 
   getFallbackThumbnailUrl: (key: string) =>
     `${API_BASE_URL}/templates/${encodeURIComponent(key)}/thumbnail`,

@@ -45,7 +45,11 @@ from app.core.database import get_db
 from app.core.langsmith import build_langgraph_trace_config, configure_langsmith_env, load_resume_skills_md, traceable
 from app.services.ats_mcp_service import evaluate_resume_with_ats_mcp, extract_plain_text_from_latex
 from app.services.latex_templates import get_template, get_template_names, is_overleaf_template, is_valid_template
-from app.services.template_loader import read_loaded_template_tex, use_template
+from app.services.template_loader import (
+    is_custom_template_key,
+    read_loaded_template_tex,
+    use_user_template,
+)
 from app.services.pdf_service import compile_latex_to_pdf, get_pdf_page_count, validate_latex
 from app.services.resume_parser_service import extract_pdf_text_and_links
 from app.services.secrets_service import (
@@ -698,7 +702,7 @@ async def _evidence_and_claim_validator_node(state: ResumeOrchestratorState) -> 
 async def _resume_planner_and_section_selector_node(state: ResumeOrchestratorState) -> dict[str, Any]:
     t0 = time.perf_counter()
     requested = (state.get("template") or "auto").strip().lower()
-    if requested == "auto" or not is_valid_template(requested):
+    if requested == "auto" or (not is_custom_template_key(requested) and not is_valid_template(requested)):
         tpl_key, tpl_rationale = jd_resume_pipeline.select_jd_template_auto(
             state.get("role", ""),
             state.get("company", ""),
@@ -787,7 +791,9 @@ async def _resume_content_writer_node(state: ResumeOrchestratorState) -> dict[st
     requested_tpl = (state.get("template") or "").strip().lower()
     effective_tpl = (
         requested_tpl
-        if requested_tpl and requested_tpl != "auto" and is_valid_template(requested_tpl)
+        if requested_tpl
+        and requested_tpl != "auto"
+        and (is_custom_template_key(requested_tpl) or is_valid_template(requested_tpl))
         else state.get("template_key", "classic")
     )
 
@@ -807,8 +813,8 @@ async def _resume_content_writer_node(state: ResumeOrchestratorState) -> dict[st
         f"ATS keywords: {', '.join(reqs.get('ats_keywords') or [])}\n"
         f"Job description: {str(state.get('jd', ''))[:1200]}"
     ).strip()
-    if is_overleaf_template(effective_tpl):
-        async with use_template(effective_tpl) as temp_dir:
+    if is_custom_template_key(effective_tpl) or is_overleaf_template(effective_tpl):
+        async with use_user_template(effective_tpl, user_id) as temp_dir:
             template_latex = read_loaded_template_tex(temp_dir) or str(get_template(effective_tpl))
             async with use_user_gemini_context(user_id):
                 with use_agent_name("resume_content_writer"):

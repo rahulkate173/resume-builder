@@ -48,7 +48,7 @@ class Settings(BaseSettings):
 
     # ── App ──────────────────────────────────────────────────────────────
     app_name: str = "AI Resume Builder"
-    app_version: str = "2.0.0"
+    app_version: str = "2.1.0"
     debug: bool = False
     allowed_origins: list[str] = [
         "http://localhost:5173",

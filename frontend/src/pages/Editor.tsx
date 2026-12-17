@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { Save, Download, Loader2, Bot, Layers, ChevronLeft, FileText, Code, MessageSquareText } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { resumeApi, profileApi } from '@/api/client'
@@ -11,6 +11,7 @@ import TemplateSwitcher from '@/components/editor/TemplateSwitcher'
 
 export default function Editor() {
   const { id } = useParams<{ id?: string }>()
+  const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const {
     resume, setResume, isDirty, markClean,
@@ -83,6 +84,11 @@ export default function Editor() {
         } catch (err: unknown) {
           const detail = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail
           toast.error(detail || 'Failed to load the saved resume.')
+        }
+      } else {
+        const requestedTpl = searchParams.get('template')?.trim()
+        if (requestedTpl) {
+          setActiveTemplate(requestedTpl)
         }
       }
       markClean()

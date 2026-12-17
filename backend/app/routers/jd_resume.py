@@ -27,7 +27,8 @@ from app.core.security import get_current_user
 from app.services.template_loader import (
     TemplateDownloadError,
     find_template_meta,
-    use_template,
+    is_custom_template_key,
+    use_user_template,
 )
 from app.agents.jd_resume_pipeline import (
     _web_search_agent,
@@ -290,7 +291,11 @@ async def generate_jd_resume(
 
     cleaned_tpl = (body.template_key or "").strip().lower()
     is_auto_tpl = cleaned_tpl in ("", "auto", "agent_select", "agent")
-    if not is_auto_tpl and find_template_meta(cleaned_tpl) is None:
+    if (
+        not is_auto_tpl
+        and not is_custom_template_key(cleaned_tpl)
+        and find_template_meta(cleaned_tpl) is None
+    ):
         raise HTTPException(
             status_code=400,
             detail=f"Template '{body.template_key}' not found in templates_index.json.",
@@ -300,7 +305,9 @@ async def generate_jd_resume(
     staged_temp_dir = None
     if not is_auto_tpl:
         try:
-            staged_temp_dir = await exit_stack.enter_async_context(use_template(cleaned_tpl))
+            staged_temp_dir = await exit_stack.enter_async_context(
+                use_user_template(cleaned_tpl, user_id=user_id)
+            )
         except TemplateDownloadError as exc:
             await exit_stack.aclose()
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

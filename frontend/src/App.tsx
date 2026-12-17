@@ -10,6 +10,7 @@ import Register from '@/pages/Register'
 import Dashboard from '@/pages/Dashboard'
 import Editor from '@/pages/Editor'
 import JDResumePage from '@/pages/JDResumePage'
+import YourTemplatesPage from '@/pages/YourTemplatesPage'
 import UploadResumePage from '@/pages/UploadResumePage'
 import Profile from '@/pages/Profile'
 import Secrets from '@/pages/Secrets'
@@ -104,6 +105,7 @@ function AppRoutes() {
         <Route path="/editor/:id"      element={<PrivateRoute><><Navbar /><Editor /></></PrivateRoute>} />
         <Route path="/editor/new"      element={<PrivateRoute><><Navbar /><Editor /></></PrivateRoute>} />
         <Route path="/jd-resume"       element={<PrivateRoute><><Navbar /><JDResumePage /></></PrivateRoute>} />
+        <Route path="/templates"       element={<PrivateRoute><><Navbar /><YourTemplatesPage /></></PrivateRoute>} />
         <Route path="/upload-resume"   element={<PrivateRoute><><Navbar /><UploadResumePage /></></PrivateRoute>} />
         <Route path="/profile"         element={<PrivateRoute><><Navbar /><Profile /></></PrivateRoute>} />
         <Route path="/secrets"         element={<PrivateRoute><><Navbar /><Secrets /></></PrivateRoute>} />

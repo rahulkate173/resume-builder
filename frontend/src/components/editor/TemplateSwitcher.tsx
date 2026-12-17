@@ -1,9 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import clsx from 'clsx'
-import { Eye, LayoutGrid } from 'lucide-react'
+import { Eye, FolderHeart, LayoutGrid } from 'lucide-react'
+import { templatesApi } from '@/api/client'
 import { useResumeStore } from '@/store/useResumeStore'
-import ResumeFormatPreviewModal from '@/components/editor/ResumeFormatPreviewModal'
-import { getTemplateByKey } from '@/data/templates'
+import ResumeFormatPreviewModal, {
+  type CategoryFilter,
+} from '@/components/editor/ResumeFormatPreviewModal'
+import { getTemplateByKey, registerCustomTemplates } from '@/data/templates'
 
 export const RESUME_TEMPLATES = [
   { key: 'executive', label: 'Executive', tag: 'ATS' },
@@ -16,9 +19,20 @@ export default function TemplateSwitcher() {
   const { activeTemplate, setActiveTemplate } = useResumeStore()
   const [modalOpen, setModalOpen] = useState(false)
   const [modalMode, setModalMode] = useState<'gallery' | 'preview'>('gallery')
+  const [modalCategory, setModalCategory] = useState<CategoryFilter>('all')
+
+  useEffect(() => {
+    templatesApi
+      .listCustom()
+      .then((res) => {
+        registerCustomTemplates(res.data?.templates || [])
+      })
+      .catch(() => {})
+  }, [])
 
   const activeMeta = getTemplateByKey(activeTemplate)
   const isOverleaf = activeMeta?.source === 'overleaf'
+  const isCustom = activeMeta?.source === 'custom' || activeTemplate.startsWith('custom-')
 
   return (
     <div className="flex items-center gap-1 flex-wrap">
@@ -55,10 +69,20 @@ export default function TemplateSwitcher() {
         </span>
       )}
 
+      {isCustom && (
+        <span className="flex items-center gap-1 px-2 py-1 rounded-lg bg-white text-[#09090B] text-xs font-semibold">
+          {activeMeta?.label || 'Custom Template'}
+          <span className="text-[9px] font-mono px-1 py-0.5 rounded bg-black/10">
+            Yours
+          </span>
+        </span>
+      )}
+
       <button
         type="button"
         onClick={() => {
           setModalMode('preview')
+          setModalCategory('all')
           setModalOpen(true)
         }}
         className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent hover:border-[#27272A]"
@@ -72,6 +96,21 @@ export default function TemplateSwitcher() {
         type="button"
         onClick={() => {
           setModalMode('gallery')
+          setModalCategory('custom')
+          setModalOpen(true)
+        }}
+        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent hover:border-[#27272A]"
+        title="Browse Your Templates with preview"
+      >
+        <FolderHeart className="w-3.5 h-3.5" />
+        Your Templates
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setModalMode('gallery')
+          setModalCategory('all')
           setModalOpen(true)
         }}
         className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 border border-transparent hover:border-[#27272A]"
@@ -85,6 +124,7 @@ export default function TemplateSwitcher() {
         open={modalOpen}
         selectedKey={activeTemplate}
         initialMode={modalMode}
+        initialCategory={modalCategory}
         onSelect={(key) => setActiveTemplate(key)}
         onClose={() => setModalOpen(false)}
       />

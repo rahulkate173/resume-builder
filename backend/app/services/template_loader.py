@@ -85,6 +85,37 @@ def load_templates_index() -> list[dict[str, Any]]:
     return []
 
 
+def is_custom_template_key(template_id: str) -> bool:
+    """Return True when `template_id` refers to a user-created custom template."""
+    return (template_id or "").strip().lower().startswith("custom-")
+
+
+async def resolve_custom_template_meta(
+    template_id: str,
+    user_id: Optional[str],
+) -> Optional[dict[str, Any]]:
+    """Fetch a user's custom template record from MongoDB if available."""
+    cleaned = (template_id or "").strip().lower()
+    if not cleaned or not user_id or not is_custom_template_key(cleaned):
+        return None
+    try:
+        from app.core.database import get_db
+
+        db = get_db()
+        doc = await db.user_templates.find_one(
+            {"user_id": user_id, "template_key": cleaned}
+        )
+        if not doc:
+            return None
+        doc.pop("_id", None)
+        doc["id"] = cleaned
+        doc["key"] = cleaned
+        doc["source"] = "custom"
+        return doc
+    except RuntimeError:
+        return None
+
+
 def find_template_meta(template_id: str) -> Optional[dict[str, Any]]:
     """Look up a single template's metadata in `templates_index.json`."""
     cleaned = (template_id or "").strip().lower()
@@ -278,6 +309,18 @@ def _download_sync(template_id: str, meta: dict[str, Any], temp_dir: Path) -> No
     source_url = str(meta.get("source_url") or "").strip()
 
     t0 = time.perf_counter()
+    if source == "custom" and meta.get("latex_source"):
+        raw_tex = str(meta["latex_source"])
+        _write_temp_template_files(temp_dir, template_id, meta, raw_tex, {})
+        logger.info(
+            "[TEMPLATE-DOWNLOAD] template_id=%s source=custom bytes=%d temp_dir=%s dt=%.3fs",
+            template_id,
+            len(raw_tex),
+            temp_dir,
+            time.perf_counter() - t0,
+        )
+        return
+
     if source == "built_in" or source_url.startswith("builtin://"):
         key = str(meta.get("key") or template_id).lower()
         raw_tex = TEMPLATES.get(key, TEMPLATES["executive"])["template"]
@@ -350,6 +393,18 @@ async def _download_async(template_id: str, meta: dict[str, Any], temp_dir: Path
     source_url = str(meta.get("source_url") or "").strip()
 
     t0 = time.perf_counter()
+    if source == "custom" and meta.get("latex_source"):
+        raw_tex = str(meta["latex_source"])
+        _write_temp_template_files(temp_dir, template_id, meta, raw_tex, {})
+        logger.info(
+            "[TEMPLATE-DOWNLOAD] template_id=%s source=custom bytes=%d temp_dir=%s dt=%.3fs",
+            template_id,
+            len(raw_tex),
+            temp_dir,
+            time.perf_counter() - t0,
+        )
+        return
+
     if source == "built_in" or source_url.startswith("builtin://"):
         key = str(meta.get("key") or template_id).lower()
         raw_tex = TEMPLATES.get(key, TEMPLATES["executive"])["template"]
@@ -418,14 +473,15 @@ async def _download_async(template_id: str, meta: dict[str, Any], temp_dir: Path
 class _EphemeralTemplateContext:
     """Sync and async context manager that downloads a template to an isolated temp dir and deletes it on exit."""
 
-    def __init__(self, template_id: str):
+    def __init__(self, template_id: str, override_meta: Optional[dict[str, Any]] = None):
         self.template_id = (template_id or "").strip().lower()
+        self._override_meta = override_meta
         self._tmpdir_obj: Optional[tempfile.TemporaryDirectory[str]] = None
         self._temp_path: Optional[Path] = None
         self._entered_at: float = 0.0
 
     def _prepare(self) -> tuple[dict[str, Any], Path]:
-        meta = find_template_meta(self.template_id)
+        meta = self._override_meta or find_template_meta(self.template_id)
         if not meta:
             raise TemplateDownloadError(
                 f"Template '{self.template_id}' not found in templates_index.json.",
@@ -483,9 +539,36 @@ class _EphemeralTemplateContext:
         self._cleanup()
 
 
-def use_template(template_id: str) -> _EphemeralTemplateContext:
+def use_template(
+    template_id: str,
+    override_meta: Optional[dict[str, Any]] = None,
+) -> _EphemeralTemplateContext:
     """Create an isolated ephemeral temp directory for `template_id` and delete it on exit."""
-    return _EphemeralTemplateContext(template_id)
+    return _EphemeralTemplateContext(template_id, override_meta=override_meta)
+
+
+def use_user_template(
+    template_id: str,
+    user_id: Optional[str] = None,
+):
+    """Async context manager supporting both catalog templates and user custom templates."""
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _ctx():
+        cleaned = (template_id or "").strip().lower()
+        override_meta = None
+        if is_custom_template_key(cleaned):
+            override_meta = await resolve_custom_template_meta(cleaned, user_id)
+            if not override_meta:
+                raise TemplateDownloadError(
+                    f"Custom template '{cleaned}' not found.",
+                    status_code=404,
+                )
+        async with use_template(cleaned, override_meta=override_meta) as temp_dir:
+            yield temp_dir
+
+    return _ctx()
 
 
 def read_loaded_template_tex(temp_dir: Path) -> str:

@@ -21,7 +21,11 @@ from app.core.database import get_db
 from app.core.langsmith import build_langgraph_trace_config, configure_langsmith_env
 from app.services.pdf_service import compile_latex_to_pdf, validate_latex
 from app.services.latex_templates import get_template, get_template_names, is_overleaf_template, is_valid_template
-from app.services.template_loader import read_loaded_template_tex, use_template
+from app.services.template_loader import (
+    is_custom_template_key,
+    read_loaded_template_tex,
+    use_user_template,
+)
 from app.services.ats_mcp_service import evaluate_resume_with_ats_mcp
 from app.services.secrets_service import (
     GeminiKeyBlockedError,
@@ -181,11 +185,13 @@ class PipelineState(TypedDict, total=False):
 async def _select_template(state: PipelineState) -> dict:
     template_key = (state["requested_template_key"] or "").strip().lower()
     # Step 1: Template selection
-    if template_key == "auto" or not is_valid_template(template_key):
+    is_custom = is_custom_template_key(template_key)
+    if template_key == "auto" or (not is_custom and not is_valid_template(template_key)):
         template_key = "classic"
+        is_custom = False
     return {
         "template_key": template_key,
-        "template_latex": "" if is_overleaf_template(template_key) else get_template(template_key),
+        "template_latex": "" if (is_custom or is_overleaf_template(template_key)) else get_template(template_key),
         "feedback": "",
         "iterations": 0,
     }
@@ -194,7 +200,7 @@ async def _select_template(state: PipelineState) -> dict:
 async def _generate_resume(state: PipelineState) -> dict:
     tpl_key = state["template_key"]
     if not (state.get("template_latex") or "").strip():
-        async with use_template(tpl_key) as temp_dir:
+        async with use_user_template(tpl_key, state.get("user_id")) as temp_dir:
             tpl_tex = read_loaded_template_tex(temp_dir) or get_template(tpl_key)
             latex_source = await _run_agent1(
                 job_role=state["job_role"],

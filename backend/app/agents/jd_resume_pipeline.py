@@ -82,8 +82,10 @@ from app.services.latex_templates import (
     is_valid_template,
 )
 from app.services.template_loader import (
+    is_custom_template_key,
     read_loaded_template_tex,
-    use_template,
+    resolve_custom_template_meta,
+    use_user_template,
 )
 from app.services.pdf_service import compile_latex_to_pdf, get_pdf_page_count, validate_latex
 from app.services.secrets_service import (
@@ -1060,6 +1062,7 @@ async def _select_jd_template(state: JDPipelineState) -> dict:
     """
     t_tpl = time.monotonic()
     requested = (state.get("requested_template_key") or "").strip().lower()
+    raw_dir = state.get("template_dir")
     if requested in ("", "auto", "agent_select", "agent"):
         template_key, rationale = await _agent_select_template(
             state.get("job_role", ""),
@@ -1068,6 +1071,17 @@ async def _select_jd_template(state: JDPipelineState) -> dict:
             state.get("profile") or {},
         )
         selection_mode = "agent_select"
+    elif is_custom_template_key(requested):
+        custom_meta = await resolve_custom_template_meta(requested, state.get("user_id"))
+        if custom_meta or (raw_dir and Path(raw_dir).exists()):
+            template_key = requested
+            tpl_name = (custom_meta or {}).get("name") or (custom_meta or {}).get("label") or requested
+            rationale = f"User selected custom template '{tpl_name}'."
+            selection_mode = "user_select"
+        else:
+            template_key = "executive"
+            rationale = "Custom template not found; defaulted to 'executive' ATS LaTeX template."
+            selection_mode = "user_select"
     elif is_valid_template(requested):
         template_key = requested
         tpl_info = get_template_info(template_key)
@@ -1081,9 +1095,12 @@ async def _select_jd_template(state: JDPipelineState) -> dict:
 
     # Never load raw Overleaf .tex from memory; read only if already staged in ephemeral temp_dir
     template_latex = ""
-    raw_dir = state.get("template_dir")
     if raw_dir and Path(raw_dir).exists():
         template_latex = read_loaded_template_tex(Path(raw_dir))
+    elif is_custom_template_key(template_key):
+        custom_meta = await resolve_custom_template_meta(template_key, state.get("user_id"))
+        if custom_meta:
+            template_latex = str(custom_meta.get("latex_source") or "")
     elif not is_overleaf_template(template_key):
         template_latex = get_template(template_key)
 
@@ -1421,7 +1438,7 @@ async def _gemini_main_node(state: JDPipelineState) -> dict:
             )
             (temp_dir / "tailored.tex").write_text(latex_source, encoding="utf-8")
         else:
-            async with use_template(template_key) as temp_dir:
+            async with use_user_template(template_key, state.get("user_id")) as temp_dir:
                 effective_tpl_latex = read_loaded_template_tex(temp_dir) or state.get("template_latex") or get_template(template_key)
                 latex_source = await _resume_generate_agent(
                     job_role=state["job_role"],

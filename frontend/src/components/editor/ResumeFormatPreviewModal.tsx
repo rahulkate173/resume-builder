@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useInRouterContext, useNavigate } from 'react-router-dom'
 import {
   Check,
   Code2,
   ExternalLink,
   Eye,
+  FilePlus2,
   FileText,
   Image as ImageIcon,
   LayoutGrid,
@@ -15,18 +17,31 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import { templatesApi, type TemplateCatalogItem } from '@/api/client'
-import { ALL_RESUME_TEMPLATES, getTemplateByKey } from '@/data/templates'
+import {
+  ALL_RESUME_TEMPLATES,
+  getTemplateByKey,
+  registerCustomTemplates,
+} from '@/data/templates'
+
+export type CategoryFilter =
+  | 'all'
+  | 'custom'
+  | 'built_in'
+  | 'top_pick'
+  | 'two_column'
+  | 'academic'
+  | 'minimal'
 
 interface ResumeFormatPreviewModalProps {
   open: boolean
   selectedKey: string
   initialMode?: 'gallery' | 'preview'
+  initialCategory?: CategoryFilter
   onSelect: (key: string) => void
   onClose: () => void
 }
 
 type PreviewTab = 'image' | 'pdf' | 'latex'
-type CategoryFilter = 'all' | 'built_in' | 'top_pick' | 'two_column' | 'academic' | 'minimal'
 
 const PAGE_SIZE = 24
 
@@ -264,6 +279,7 @@ function TemplateThumbnail({
 
 function matchesCategory(tpl: TemplateCatalogItem, category: CategoryFilter): boolean {
   if (category === 'all') return true
+  if (category === 'custom') return tpl.source === 'custom'
   if (category === 'built_in') return tpl.source === 'built_in'
   if (category === 'top_pick') return Boolean(tpl.top_pick)
   const hay = `${tpl.label} ${tpl.description} ${tpl.documentclass || ''} ${(tpl.tags || []).join(' ')}`.toLowerCase()
@@ -283,6 +299,7 @@ export default function ResumeFormatPreviewModal({
   open,
   selectedKey,
   initialMode = 'gallery',
+  initialCategory = 'all',
   onSelect,
   onClose,
 }: ResumeFormatPreviewModalProps) {
@@ -292,16 +309,22 @@ export default function ResumeFormatPreviewModal({
   const [previewTab, setPreviewTab] = useState<PreviewTab>('image')
   const [search, setSearch] = useState('')
   const [pageFilter, setPageFilter] = useState<number | 'all'>('all')
-  const [category, setCategory] = useState<CategoryFilter>('all')
+  const [category, setCategory] = useState<CategoryFilter>(initialCategory)
   const [gridPage, setGridPage] = useState(1)
   const [zoomed, setZoomed] = useState(false)
   const [latexCache, setLatexCache] = useState<Record<string, string>>({})
   const [latexLoading, setLatexLoading] = useState(false)
+  const [customPdfUrl, setCustomPdfUrl] = useState<string | null>(null)
+  const [customPdfLoading, setCustomPdfLoading] = useState(false)
+  const [customPdfError, setCustomPdfError] = useState<string | null>(null)
+  const inRouter = useInRouterContext()
+  const navigate = inRouter ? useNavigate() : null
 
-  // Refresh catalog from backend if available (picks up any server-side updates)
+  // Refresh catalog from backend if available (picks up custom + server-side updates)
   useEffect(() => {
     if (!open) return
     setMode(initialMode)
+    setCategory(initialCategory)
     setPreviewKey(selectedKey || 'executive')
     setPreviewTab('image')
     setZoomed(false)
@@ -310,9 +333,18 @@ export default function ResumeFormatPreviewModal({
       .list()
       .then((res) => {
         if (cancelled) return
-        const combined = [...(res.data.built_in || []), ...(res.data.overleaf || [])]
+        const customItems = res.data.custom || []
+        registerCustomTemplates(customItems)
+        const combined = [
+          ...customItems,
+          ...(res.data.built_in || []),
+          ...(res.data.overleaf || []),
+        ]
         if (combined.length > 0) {
           setCatalog(combined)
+          if (initialCategory === 'custom' && customItems.length > 0 && !customItems.some((c) => c.key === selectedKey)) {
+            setPreviewKey(customItems[0].key)
+          }
         }
       })
       .catch(() => {
@@ -321,7 +353,7 @@ export default function ResumeFormatPreviewModal({
     return () => {
       cancelled = true
     }
-  }, [open, initialMode, selectedKey])
+  }, [open, initialMode, initialCategory, selectedKey])
 
   // Escape key closes modal
   useEffect(() => {
@@ -340,6 +372,47 @@ export default function ResumeFormatPreviewModal({
       catalog[0],
     [catalog, previewKey]
   )
+
+  const customCount = useMemo(
+    () => catalog.filter((t) => t.source === 'custom').length,
+    [catalog]
+  )
+
+  // Load authenticated PDF blob when switching to PDF tab for a custom template
+  useEffect(() => {
+    if (!open || previewTab !== 'pdf' || previewTemplate?.source !== 'custom') {
+      return
+    }
+    let cancelled = false
+    let createdUrl: string | null = null
+    setCustomPdfLoading(true)
+    setCustomPdfError(null)
+    templatesApi
+      .fetchCustomPdfBlobUrl(previewTemplate.key)
+      .then((url) => {
+        if (cancelled) {
+          URL.revokeObjectURL(url)
+          return
+        }
+        createdUrl = url
+        setCustomPdfUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev)
+          return url
+        })
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCustomPdfError('Could not load compiled PDF preview for this custom template.')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setCustomPdfLoading(false)
+      })
+    return () => {
+      cancelled = true
+      if (createdUrl) URL.revokeObjectURL(createdUrl)
+    }
+  }, [open, previewTab, previewTemplate?.key, previewTemplate?.source])
 
   // Fetch LaTeX source when switching to LaTeX tab
   useEffect(() => {
@@ -515,6 +588,7 @@ export default function ResumeFormatPreviewModal({
                   {(
                     [
                       ['all', 'All'],
+                      ['custom', `Your Templates (${customCount})`],
                       ['built_in', 'Built-in ATS'],
                       ['top_pick', 'Top Picks'],
                       ['minimal', 'Minimal / ATS'],
@@ -544,20 +618,39 @@ export default function ResumeFormatPreviewModal({
               {/* Grid */}
               <div className="flex-1 overflow-y-auto p-3.5">
                 {visibleItems.length === 0 ? (
-                  <div className="h-48 flex flex-col items-center justify-center text-center text-[var(--gf-muted)] gap-2">
+                  <div className="h-48 flex flex-col items-center justify-center text-center text-[var(--gf-muted)] gap-2 px-4">
                     <Search className="w-6 h-6 opacity-40" />
-                    <p className="text-xs">No resume formats match your filter.</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearch('')
-                        setPageFilter('all')
-                        setCategory('all')
-                      }}
-                      className="btn-secondary text-xs py-1 px-2.5"
-                    >
-                      Reset filters
-                    </button>
+                    <p className="text-xs">
+                      {category === 'custom'
+                        ? 'You have not added any custom templates yet.'
+                        : 'No resume formats match your filter.'}
+                    </p>
+                    {category === 'custom' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose()
+                          if (navigate) navigate('/templates')
+                          else window.location.assign('/templates')
+                        }}
+                        className="btn-primary text-xs py-1.5 px-3"
+                      >
+                        <FilePlus2 className="w-3.5 h-3.5" />
+                        Add Your Template with Groq
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch('')
+                          setPageFilter('all')
+                          setCategory('all')
+                        }}
+                        className="btn-secondary text-xs py-1 px-2.5"
+                      >
+                        Reset filters
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -584,7 +677,11 @@ export default function ResumeFormatPreviewModal({
                             <TemplateThumbnail template={tpl} compact />
                             <div className="absolute top-1.5 left-1.5 flex flex-wrap gap-1">
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold bg-black/75 text-white">
-                                {tpl.source === 'built_in' ? tpl.tag : `p.${tpl.page}`}
+                                {tpl.source === 'built_in'
+                                  ? tpl.tag
+                                  : tpl.source === 'custom'
+                                    ? 'Yours'
+                                    : `p.${tpl.page}`}
                               </span>
                               {tpl.top_pick && (
                                 <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold bg-amber-500 text-black">
@@ -677,7 +774,9 @@ export default function ResumeFormatPreviewModal({
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-[var(--gf-accent-border)] bg-[var(--gf-accent-soft)] text-[var(--gf-accent)]">
                       {previewTemplate.source === 'built_in'
                         ? `Built-in · ${previewTemplate.tag}`
-                        : `Overleaf · Page ${previewTemplate.page}`}
+                        : previewTemplate.source === 'custom'
+                          ? `Your Template · ${previewTemplate.tag || 'Custom'}`
+                          : `Overleaf · Page ${previewTemplate.page}`}
                     </span>
                     {previewTemplate.documentclass && (
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-[var(--gf-line)] bg-[var(--gf-paper)] text-[var(--gf-muted)]">
@@ -725,7 +824,7 @@ export default function ResumeFormatPreviewModal({
                     <ImageIcon className="w-3.5 h-3.5" />
                     Visual Preview
                   </button>
-                  {previewTemplate.source === 'overleaf' && (
+                  {(previewTemplate.source === 'overleaf' || previewTemplate.source === 'custom') && (
                     <button
                       type="button"
                       onClick={() => setPreviewTab('pdf')}
@@ -807,6 +906,34 @@ export default function ResumeFormatPreviewModal({
                       </a>
                     </div>
                   )}
+                </div>
+              )}
+
+              {previewTab === 'pdf' && previewTemplate.source === 'custom' && (
+                <div className="w-full h-full flex flex-col gap-2">
+                  {customPdfLoading ? (
+                    <div className="h-64 flex items-center justify-center gap-2 text-xs text-[var(--gf-muted)]">
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Loading compiled PDF preview…
+                    </div>
+                  ) : customPdfError ? (
+                    <div className="h-64 flex flex-col items-center justify-center gap-2 text-center text-xs text-red-500">
+                      <p>{customPdfError}</p>
+                      <button
+                        type="button"
+                        onClick={() => setPreviewTab('latex')}
+                        className="btn-secondary text-xs py-1 px-2.5"
+                      >
+                        Inspect LaTeX Source
+                      </button>
+                    </div>
+                  ) : customPdfUrl ? (
+                    <iframe
+                      src={customPdfUrl}
+                      title={`${previewTemplate.label} PDF preview`}
+                      className="w-full flex-1 min-h-[420px] rounded-lg border border-[var(--gf-line)] bg-white"
+                    />
+                  ) : null}
                 </div>
               )}
 

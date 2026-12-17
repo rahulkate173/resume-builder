@@ -80,14 +80,35 @@ const TEMPLATE_INDEX = new Map<string, TemplateCatalogItem>(
   ALL_RESUME_TEMPLATES.map((tpl) => [tpl.key.toLowerCase(), tpl])
 )
 
+const CUSTOM_TEMPLATE_INDEX = new Map<string, TemplateCatalogItem>()
+
+export function registerCustomTemplates(items: TemplateCatalogItem[]): void {
+  for (const item of items) {
+    if (item?.key) {
+      CUSTOM_TEMPLATE_INDEX.set(item.key.trim().toLowerCase(), item)
+    }
+  }
+}
+
+export function unregisterCustomTemplate(key: string): void {
+  if (!key) return
+  CUSTOM_TEMPLATE_INDEX.delete(key.trim().toLowerCase())
+}
+
+export function getRegisteredCustomTemplates(): TemplateCatalogItem[] {
+  return Array.from(CUSTOM_TEMPLATE_INDEX.values())
+}
+
 export function getTemplateByKey(key?: string | null): TemplateCatalogItem | undefined {
   if (!key) return undefined
-  return TEMPLATE_INDEX.get(key.trim().toLowerCase())
+  const normalized = key.trim().toLowerCase()
+  return CUSTOM_TEMPLATE_INDEX.get(normalized) || TEMPLATE_INDEX.get(normalized)
 }
 
 export function getTemplateDisplayLabel(key?: string | null): string {
   if (!key) return 'Executive (ATS)'
   const tpl = getTemplateByKey(key)
-  if (!tpl) return key
+  if (!tpl) return key.startsWith('custom-') ? 'Custom Template' : key
+  if (tpl.source === 'custom') return `${tpl.label} (Your Template)`
   return tpl.source === 'built_in' ? `${tpl.label} (${tpl.tag})` : tpl.label
 }

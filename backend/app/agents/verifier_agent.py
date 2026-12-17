@@ -34,6 +34,7 @@ from app.services.ats_mcp_service import (
     extract_plain_text_from_latex,
 )
 from app.services.latex_templates import get_template_names, is_valid_template
+from app.services.template_loader import is_custom_template_key
 from app.services.pdf_service import compile_latex_to_pdf, get_pdf_page_count, validate_latex
 from app.services.secrets_service import (
     classify_gemini_error,
@@ -142,7 +143,7 @@ def compute_resume_evals(
     valid_latex = bool(checks.get("latex_valid"))
     placeholders_clean = bool(checks.get("placeholders_clean"))
     has_latex_output = bool((latex_source or "").strip()) and len(plain_text) >= 20
-    has_template_key = is_valid_template(template_key)
+    has_template_key = is_custom_template_key(template_key) or is_valid_template(template_key)
     has_job_metadata = bool((job_role or "").strip() or (company or "").strip() or len(plain_text) >= 20)
     editor_issues: list[str] = []
     if not has_latex_output:

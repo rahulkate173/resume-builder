@@ -40,6 +40,14 @@ export default function ResumePreview() {
           <span className="font-mono text-[10px]">Generate Resume for full LaTeX/PDF</span>
         </div>
       )}
+      {(activeMeta?.source === 'custom' || activeTemplate.startsWith('custom-')) && (
+        <div className="bg-emerald-50 border-b border-emerald-200 text-emerald-900 px-4 py-1.5 text-[11px] font-sans flex items-center justify-between">
+          <span>
+            Your Template Selected: <strong>{activeMeta?.label || activeTemplate}</strong>
+          </span>
+          <span className="font-mono text-[10px]">Generate Resume for full LaTeX/PDF</span>
+        </div>
+      )}
       <Template />
     </div>
   )

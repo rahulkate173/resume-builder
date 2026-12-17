@@ -1,5 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
+  FilePlus2,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -59,6 +60,10 @@ export default function Navbar() {
           <Link to="/jd-resume" className={`${navLinkClass('/jd-resume')} hidden md:inline-flex`}>
             <Sparkles className="w-3.5 h-3.5" />
             JD Resume
+          </Link>
+          <Link to="/templates" className={`${navLinkClass('/templates')} hidden sm:inline-flex`}>
+            <FilePlus2 className="w-3.5 h-3.5" />
+            Your Templates
           </Link>
           <Link to="/profile" className={navLinkClass('/profile')}>
             <UserRound className="w-3.5 h-3.5" />
